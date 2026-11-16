@@ -1,12 +1,10 @@
-import os
-import re
 import asyncio
-import httpx
-from typing import Dict, List, Optional
+import re
 from datetime import datetime, timedelta
-from dotenv import load_dotenv
 
-load_dotenv()
+import httpx
+
+from src.api.config import settings
 
 
 def _parse_iso8601_duration_minutes(duration: str) -> int:
@@ -34,12 +32,12 @@ class TravelTools:
     OPENWEATHER_BASE = "https://api.openweathermap.org/data/2.5"
 
     def __init__(self):
-        self.amadeus_key = os.getenv("AMADEUS_API_KEY")
-        self.amadeus_secret = os.getenv("AMADEUS_API_SECRET")
-        self.weather_key = os.getenv("OPENWEATHER_API_KEY")
+        self.amadeus_key = settings.amadeus_api_key
+        self.amadeus_secret = settings.amadeus_api_secret
+        self.weather_key = settings.openweather_api_key
 
-        self._amadeus_token: Optional[str] = None
-        self._amadeus_token_expiry: Optional[datetime] = None
+        self._amadeus_token: str | None = None
+        self._amadeus_token_expiry: datetime | None = None
         self._token_lock = asyncio.Lock()
 
     # ---------------------------------------------------------------------
@@ -78,7 +76,7 @@ class TravelTools:
 
             return self._amadeus_token
 
-    async def _amadeus_get(self, path: str, params: Dict, retries: int = 2) -> httpx.Response:
+    async def _amadeus_get(self, path: str, params: dict, retries: int = 2) -> httpx.Response:
         """GET against Amadeus with auto token-refresh-on-401 and backoff on 429/5xx."""
         response = None
         for attempt in range(retries + 1):
@@ -106,7 +104,7 @@ class TravelTools:
 
         return response
 
-    async def _weather_get(self, path: str, params: Dict, retries: int = 2) -> httpx.Response:
+    async def _weather_get(self, path: str, params: dict, retries: int = 2) -> httpx.Response:
         """GET against OpenWeatherMap with backoff on 429/5xx."""
         response = None
         for attempt in range(retries + 1):
@@ -126,7 +124,7 @@ class TravelTools:
     # public tools
     # ---------------------------------------------------------------------
 
-    async def search_airports(self, keyword: str) -> Dict:
+    async def search_airports(self, keyword: str) -> dict:
         """
         Resolve a city or airport name into IATA codes.
 
@@ -181,13 +179,13 @@ class TravelTools:
         self,
         origin: str,
         destination: str,
-        departure_date: Optional[str] = None,
-        return_date: Optional[str] = None,
+        departure_date: str | None = None,
+        return_date: str | None = None,
         adults: int = 1,
-        travel_class: Optional[str] = None,
+        travel_class: str | None = None,
         nonstop_only: bool = False,
         max_results: int = 5,
-    ) -> Dict:
+    ) -> dict:
         """
         Search for flights using the Amadeus flight-offers API.
 
@@ -249,7 +247,7 @@ class TravelTools:
                 }
 
             data = response.json()
-            flights: List[Dict] = []
+            flights: list[dict] = []
 
             for offer in data.get("data", [])[:max_results]:
                 itinerary_out = offer["itineraries"][0]
@@ -300,7 +298,7 @@ class TravelTools:
                     range(len(flights)),
                     key=lambda i: _parse_iso8601_duration_minutes(flights[i]["duration"]),
                 )
-                tag_map: Dict[int, List[str]] = {}
+                tag_map: dict[int, list[str]] = {}
                 tag_map.setdefault(cheapest_idx, []).append("cheapest")
                 tag_map.setdefault(fastest_idx, []).append("fastest")
                 for idx, tags in tag_map.items():
@@ -329,7 +327,7 @@ class TravelTools:
                 "message": "An error occurred while searching flights.",
             }
 
-    async def get_weather(self, city: str) -> Dict:
+    async def get_weather(self, city: str) -> dict:
         """
         Get CURRENT weather conditions for a city.
 
@@ -371,7 +369,7 @@ class TravelTools:
                 "message": "An error occurred while fetching weather.",
             }
 
-    async def get_weather_forecast(self, city: str, target_date: Optional[str] = None) -> Dict:
+    async def get_weather_forecast(self, city: str, target_date: str | None = None) -> dict:
         """
         Get a weather forecast for a city, up to 5 days out.
 
@@ -431,7 +429,7 @@ class TravelTools:
                 }
 
             # no target date -> daily summary across the whole forecast window
-            daily: Dict[str, List[Dict]] = {}
+            daily: dict[str, list[dict]] = {}
             for e in entries:
                 day = datetime.fromtimestamp(e["dt"]).strftime("%Y-%m-%d")
                 daily.setdefault(day, []).append(e)
@@ -459,55 +457,3 @@ class TravelTools:
                 "message": "An error occurred while fetching the forecast.",
             }
 
-
-# ---------------------------------------------------------------------------
-# Manual test harness
-# ---------------------------------------------------------------------------
-async def test_travel_tools():
-    """Test the real APIs end to end."""
-    tools = TravelTools()
-
-    print("=" * 60)
-    print("TESTING REAL TRAVEL APIs")
-    print("=" * 60)
-
-    print("\nTest 1: Resolving 'London' to airport codes...")
-    airports = await tools.search_airports("London")
-    if airports["success"]:
-        for match in airports["matches"]:
-            print(f"   {match['iata_code']} - {match['name']} ({match['type']})")
-    else:
-        print(f"   Error: {airports['message']}")
-
-    print("\nTest 2: Searching flights JFK to CDG...")
-    flights = await tools.search_flights("JFK", "CDG")
-    if flights["success"]:
-        print(f"Found {flights['count']} flights")
-        for i, flight in enumerate(flights["flights"], 1):
-            tags = f" [{', '.join(flight['tags'])}]" if "tags" in flight else ""
-            print(f"\n Flight {i}{tags}:")
-            print(f"   {flight['airline']} {flight['flight_number']} - {flight['stops']} stop(s)")
-            print(f"   Price: {flight['price']}")
-            print(f"   Departure: {flight['departure']['time']} -> Arrival: {flight['arrival']['time']}")
-    else:
-        print(f" Error: {flights.get('message')}")
-
-    print("\n" + "-" * 60)
-    print("\nTest 3: Current weather in Paris...")
-    weather = await tools.get_weather("Paris")
-    if weather["success"]:
-        print(f"   {weather['temperature']}°C, {weather['description']}")
-    else:
-        print(f" Error: {weather['message']}")
-
-    print("\nTest 4: 5-day forecast for Paris...")
-    forecast = await tools.get_weather_forecast("Paris")
-    if forecast["success"]:
-        for day in forecast["forecast"]:
-            print(f"   {day['date']}: {day['low']}-{day['high']}°C, {day['description']}")
-    else:
-        print(f" Error: {forecast['message']}")
-
-
-if __name__ == "__main__":
-    asyncio.run(test_travel_tools())

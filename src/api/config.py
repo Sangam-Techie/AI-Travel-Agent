@@ -1,5 +1,5 @@
+
 from pydantic_settings import BaseSettings
-from typing import List
 
 
 class Settings(BaseSettings):
@@ -19,6 +19,7 @@ class Settings(BaseSettings):
 
     # API keys (already in .env)
     groq_api_key: str
+    groq_model: str = "llama-3.3-70b-versatile"
     amadeus_api_key: str
     amadeus_api_secret: str
     openweather_api_key: str
@@ -35,7 +36,7 @@ class Settings(BaseSettings):
 
     # CORS - restrict this in production via the ALLOWED_ORIGINS env var,
     # e.g. ALLOWED_ORIGINS=["https://your-frontend.onrender.com"]
-    allowed_origins: List[str]
+    allowed_origins: list[str]
 
     class Config:
         env_file = ".env"

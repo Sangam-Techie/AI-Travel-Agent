@@ -1,8 +1,8 @@
 from datetime import datetime
-from src.agents.base_agent import AgentLoop
-from src.tools.travel_tools import TravelTools
-from src.api.config import settings
 
+from src.agents.base_agent import AgentLoop
+from src.api.config import settings
+from src.tools.travel_tools import TravelTools
 
 # Tool definitions for the LLM
 TRAVEL_TOOLS = [
@@ -177,24 +177,3 @@ def create_travel_agent() -> AgentLoop:
         max_tokens=settings.llm_max_tokens,
     )
 
-
-# Test function
-async def test_real_agent():
-    """Test the agent with real APIs."""
-    agent = create_travel_agent()
-
-    print("=" * 60)
-    print("TRAVEL AGENT WITH REAL APIs")
-    print("=" * 60)
-
-    query = input("What would you like to do? ")
-    response = await agent.run(query)
-    print(f"\nRESPONSE:\n{response}\n")
-
-    agent.reset()
-
-
-if __name__ == "__main__":
-    import asyncio
-
-    asyncio.run(test_real_agent())

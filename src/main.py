@@ -14,7 +14,7 @@ if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
 
-import uvicorn
+import uvicorn  # noqa: E402  (must come after the sys.path fix above)
 
 if __name__ == "__main__":
     uvicorn.run(

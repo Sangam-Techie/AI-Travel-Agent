@@ -1,6 +1,6 @@
-from pydantic import BaseModel, Field
-from typing import List, Dict, Any
+from typing import Any
 
+from pydantic import BaseModel, Field
 
 
 class ChatRequest(BaseModel):
@@ -51,11 +51,11 @@ class Message(BaseModel):
             }
         }
 
-    
+
 class ConversationHistory(BaseModel):
     """Full conversation history for a session."""
     session_id: str
-    messages: List[Dict[str, Any]]
+    messages: list[dict[str, Any]]
     message_count: int
 
     class Config:

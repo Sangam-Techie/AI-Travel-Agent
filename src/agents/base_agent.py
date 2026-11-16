@@ -1,7 +1,9 @@
-from typing import List, Dict, Any, Callable, Optional
-from src.llm_client import LLMClient
 import json
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
+
+from src.llm_client import LLMClient
 
 
 class AgentLoop:
@@ -17,8 +19,8 @@ class AgentLoop:
     def __init__(
         self,
         system_prompt: str,
-        tools: List[Dict],
-        tool_functions: Dict[str, Callable],
+        tools: list[dict],
+        tool_functions: dict[str, Callable],
         max_iterations: int = 10,
         temperature: float = 0.7,
         max_tokens: int = 1500,
@@ -43,7 +45,7 @@ class AgentLoop:
         self.max_tokens = max_tokens
 
         # Conversation state - starts with system message
-        self.messages: List[Dict[str, Any]] = [
+        self.messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt}
         ]
 
@@ -53,7 +55,7 @@ class AgentLoop:
         # Tracked so a server can expire idle sessions
         self.last_active = datetime.now()
 
-    async def run(self, user_message: str, max_iterations: Optional[int] = None) -> str:
+    async def run(self, user_message: str, max_iterations: int | None = None) -> str:
         """
         Run the agent loop for a user message.
 
@@ -140,7 +142,7 @@ class AgentLoop:
             "allowed steps. Could you try rephrasing or narrowing your request?"
         )
 
-    async def _execute_tool_call(self, tool_call: Dict) -> None:
+    async def _execute_tool_call(self, tool_call: dict) -> None:
         """
         Execute a single tool call and add result to messages.
 
@@ -183,7 +185,7 @@ class AgentLoop:
     def get_traces(self):
         return self.traces
 
-    def get_conversation_history(self) -> List[Dict]:
+    def get_conversation_history(self) -> list[dict]:
         """Get the full conversation history."""
         return self.messages.copy()
 

@@ -1,19 +1,18 @@
-from fastapi import FastAPI, HTTPException, status
-from fastapi.middleware.cors import CORSMiddleware
-from typing import Dict, Optional
-import uuid
 import asyncio
+import logging
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
-
-from src.api.models import ChatRequest, ChatResponse, HealthResponse, ConversationHistory
-from src.agents.travel_agent import create_travel_agent
-from src.agents.base_agent import AgentLoop
-from src.api.config import settings
-import logging
+from fastapi import FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+
+from src.agents.base_agent import AgentLoop
+from src.agents.travel_agent import create_travel_agent
+from src.api.config import settings
+from src.api.models import ChatRequest, ChatResponse, ConversationHistory, HealthResponse
 
 # src/api/server.py -> src/api -> src -> project root
 STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
@@ -27,8 +26,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-sessions: Dict[str, AgentLoop] = {}
-_cleanup_task: Optional[asyncio.Task] = None
+sessions: dict[str, AgentLoop] = {}
+_cleanup_task: asyncio.Task | None = None
 
 
 def _purge_expired_sessions() -> int:
@@ -158,7 +157,7 @@ async def chat(request: ChatRequest):
     logger.info(f"Chat request - Session: {session_id}, Message length: {len(request.message)}")
 
     try:
-        
+
         # Get or create agent for this session
         agent = get_or_create_agent(session_id)
 
@@ -180,7 +179,7 @@ async def chat(request: ChatRequest):
         raise HTTPException(
             status_code=500,
             detail=f"An error occurred processing your request: {str(e)}"
-        )
+        ) from e
 
 
 @app.post("/reset/{session_id}", status_code=status.HTTP_202_ACCEPTED)
@@ -265,6 +264,6 @@ async def get_traces(session_id: str):
     """
     if session_id not in sessions:
         raise HTTPException(status_code=404, detail="Session not found")
-    
+
     agent = sessions[session_id]
     return {"traces": agent.get_traces()}
