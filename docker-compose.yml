@@ -1,4 +1,21 @@
 services:
+  # --- DATABASE ---
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: travel
+      POSTGRES_PASSWORD: travel
+      POSTGRES_DB: travel
+    ports:
+      - "5432:5432"   # so you can also run the API on your host and still reach this database
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U travel -d travel"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   # --- BACKEND SERVICE ---
   api:
     build: .
@@ -6,6 +23,17 @@ services:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      # Inside the compose network the database host is the service name "db", not localhost.
+      # `environment` wins over `env_file`, so this overrides DATABASE_URL from your .env.
+      DATABASE_URL: postgresql+asyncpg://travel:travel@db:5432/travel
+    depends_on:
+      db:
+        condition: service_healthy
     volumes:
       - .:/app:z
-    command: uvicorn src.api.server:app --host 0.0.0.0 --port 8000 --reload
+    # Apply pending migrations, then start the server with live reload
+    command: sh -c "alembic upgrade head && uvicorn src.api.server:app --host 0.0.0.0 --port 8000 --reload"
+
+volumes:
+  pgdata:

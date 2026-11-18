@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     agent_temperature: float = 0.7
     llm_max_tokens: int = 1500
 
+    # Database. Local default matches docker-compose.yml; override with DATABASE_URL in .env
+    database_url: str = "postgresql+asyncpg://travel:travel@localhost:5432/travel"
+
     # Session Settings
     max_active_sessions: int = 100
     session_timeout_minutes: int = 60
