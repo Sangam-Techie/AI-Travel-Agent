@@ -5,6 +5,17 @@ from datetime import datetime, timedelta
 import httpx
 
 from src.api.config import settings
+from src.tools.cache import TTLCache, cache_successful
+
+# Shared by every TravelTools instance and every request. Weather barely changes in minutes,
+# and the free OpenWeatherMap tier is rate-limited, so identical questions reuse the answer.
+_weather_cache = TTLCache(ttl_seconds=600)  # current weather: 10 minutes
+_forecast_cache = TTLCache(ttl_seconds=1800)  # forecast: 30 minutes
+
+
+def clear_weather_caches() -> None:
+    _weather_cache.clear()
+    _forecast_cache.clear()
 
 
 def _parse_iso8601_duration_minutes(duration: str) -> int:
@@ -327,6 +338,7 @@ class TravelTools:
                 "message": "An error occurred while searching flights.",
             }
 
+    @cache_successful(_weather_cache, lambda city: city.strip().lower())
     async def get_weather(self, city: str) -> dict:
         """
         Get CURRENT weather conditions for a city.
@@ -369,6 +381,9 @@ class TravelTools:
                 "message": "An error occurred while fetching weather.",
             }
 
+    @cache_successful(
+        _forecast_cache, lambda city, target_date=None: (city.strip().lower(), target_date)
+    )
     async def get_weather_forecast(self, city: str, target_date: str | None = None) -> dict:
         """
         Get a weather forecast for a city, up to 5 days out.

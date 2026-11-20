@@ -59,3 +59,13 @@ def make_user(client):
         return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
     return _make
+
+
+@pytest.fixture(autouse=True)
+def _reset_shared_state():
+    """Module-level caches must not leak from one test into the next."""
+    from src.tools.travel_tools import clear_weather_caches
+
+    clear_weather_caches()
+    yield
+    clear_weather_caches()

@@ -4,6 +4,8 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from pydantic import BaseModel, ValidationError
+
 from src.llm_client import LLMClient
 
 
@@ -26,6 +28,7 @@ class AgentLoop:
         temperature: float = 0.7,
         max_tokens: int = 1500,
         history: list[dict[str, Any]] | None = None,
+        tool_models: dict[str, type[BaseModel]] | None = None,
     ):
         """
         Initialize the agent.
@@ -37,6 +40,8 @@ class AgentLoop:
             max_iterations: Default cap on tool-calling loops per run() call
             temperature: Default sampling temperature for LLM calls
             max_tokens: Default max output tokens for LLM calls
+            tool_models: Optional Pydantic model per tool name. When present, the model's
+                arguments are validated/coerced with it before the tool runs.
             history: Earlier messages of this conversation (loaded from the database). The
                 system prompt is NOT part of it: it is rebuilt fresh on every request so
                 it always carries today's date.
@@ -45,6 +50,7 @@ class AgentLoop:
         self.system_prompt = system_prompt
         self.tools = tools
         self.tool_functions = tool_functions
+        self.tool_models = tool_models or {}
         self.default_max_iterations = max_iterations
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -169,6 +175,12 @@ class AgentLoop:
                 raise ValueError(f"Unknown tool: {tool_name}")
 
             func = self.tool_functions[tool_name]
+
+            # Validate (and coerce, e.g. "2" -> 2) what the model sent before touching an API
+            model = self.tool_models.get(tool_name)
+            if model is not None:
+                tool_args = model(**tool_args).model_dump(exclude_none=True)
+
             # Call the function
             result = await func(**tool_args)
             # Add result to messages
@@ -182,7 +194,13 @@ class AgentLoop:
 
         except Exception as e:
             # If tool fails, tell the LLM about the error
-            error_msg = f"Error executing {tool_name}: {str(e)}"
+            if isinstance(e, ValidationError):
+                problems = "; ".join(
+                    f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()
+                )
+                error_msg = f"Invalid arguments for {tool_name}: {problems}"
+            else:
+                error_msg = f"Error executing {tool_name}: {str(e)}"
             print(f"{error_msg}")
 
             self.messages.append({"role": "tool", "tool_call_id": tool_id, "name": tool_name, "content": json.dumps({"error": error_msg})})
