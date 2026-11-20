@@ -13,6 +13,7 @@ from src.agents.base_agent import AgentLoop
 from src.agents.travel_agent import create_travel_agent
 from src.api.config import settings
 from src.api.models import ChatRequest, ChatResponse, ConversationHistory, HealthResponse
+from src.api.routes.auth import router as auth_router
 
 # src/api/server.py -> src/api -> src -> project root
 STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
@@ -80,6 +81,9 @@ app = FastAPI(
     debug=settings.debug,
     lifespan=lifespan
 )
+
+
+app.include_router(auth_router)
 
 
 # Add CORS middleware (allows frontend apps to call this API).

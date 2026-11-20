@@ -16,6 +16,7 @@ os.environ["GROQ_API_KEY"] = "test-groq-key"
 os.environ["AMADEUS_API_KEY"] = "test-amadeus-key"
 os.environ["AMADEUS_API_SECRET"] = "test-amadeus-secret"
 os.environ["OPENWEATHER_API_KEY"] = "test-weather-key"
+os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-0123"
 os.environ["ALLOWED_ORIGINS"] = '["http://localhost:8000"]'
 # Unit tests use a throw-away SQLite file instead of Postgres: no server needed, runs in ms.
 TEST_DB_FILE = Path(tempfile.mkdtemp()) / "test.db"
@@ -34,3 +35,27 @@ async def db_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
     await engine.dispose()
+
+
+@pytest.fixture
+async def client(db_tables):
+    """An HTTP client wired straight into the FastAPI app (no server, no network)."""
+    import httpx
+
+    from src.api.server import app
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+def make_user(client):
+    """Factory: registers a user, logs in, returns an Authorization header dict."""
+
+    async def _make(email: str = "user@example.com", password: str = "correct-horse-battery"):
+        await client.post("/auth/register", json={"email": email, "password": password})
+        response = await client.post("/auth/login", json={"email": email, "password": password})
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    return _make

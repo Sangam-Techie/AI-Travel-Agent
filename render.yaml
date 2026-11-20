@@ -21,3 +21,6 @@ services:
       # postgres connection string from your database provider (e.g. Neon or Render Postgres)
       - key: DATABASE_URL
         sync: false
+      # Render generates a random value once and keeps it
+      - key: JWT_SECRET
+        generateValue: true

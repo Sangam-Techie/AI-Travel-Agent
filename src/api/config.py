@@ -1,4 +1,5 @@
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,6 +32,12 @@ class Settings(BaseSettings):
 
     # Database. Local default matches docker-compose.yml; override with DATABASE_URL in .env
     database_url: str = "postgresql+asyncpg://travel:travel@localhost:5432/travel"
+
+    # Auth. JWT_SECRET has no default on purpose: the app refuses to start without a strong one.
+    # Generate one with:  openssl rand -hex 32
+    jwt_secret: str = Field(min_length=32)
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
 
     # Session Settings
     max_active_sessions: int = 100
