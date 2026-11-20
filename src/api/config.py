@@ -39,11 +39,6 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
 
-    # Session Settings
-    max_active_sessions: int = 100
-    session_timeout_minutes: int = 60
-    session_cleanup_interval_minutes: int = 10
-
     # CORS - restrict this in production via the ALLOWED_ORIGINS env var,
     # e.g. ALLOWED_ORIGINS=["https://your-frontend.onrender.com"]
     allowed_origins: list[str]

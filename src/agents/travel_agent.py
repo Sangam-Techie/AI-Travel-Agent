@@ -157,8 +157,12 @@ Be friendly, professional, and helpful!"""
 
 
 
-def create_travel_agent() -> AgentLoop:
-    """Create a travel agent with real API tools, wired to the app's configured limits."""
+def create_travel_agent(history: list[dict] | None = None) -> AgentLoop:
+    """
+    Create a travel agent with real API tools, wired to the app's configured limits.
+
+    `history` is the conversation so far (messages loaded from the database), if any.
+    """
     tools_instance = TravelTools()
 
     tool_functions = {
@@ -175,5 +179,6 @@ def create_travel_agent() -> AgentLoop:
         max_iterations=settings.max_agent_iterations,
         temperature=settings.agent_temperature,
         max_tokens=settings.llm_max_tokens,
+        history=history,
     )
 

@@ -9,12 +9,12 @@ class ChatRequest(BaseModel):
     """Request model for chat endpoint."""
 
     message: str = Field(..., min_length=1, description="User's message to the agent")
-    session_id: str | None = Field(None, description="Session ID for conversation continuity")
+    session_id: uuid.UUID | None = Field(
+        None, description="Conversation to continue. Omit to start a new one."
+    )
 
     model_config = ConfigDict(
-        json_schema_extra={
-            "example": {"message": "Find me flights from NYC to Paris", "session_id": "user123"}
-        }
+        json_schema_extra={"example": {"message": "Find me flights from NYC to Paris"}}
     )
 
 
@@ -26,7 +26,10 @@ class ChatResponse(BaseModel):
 
     model_config = ConfigDict(
         json_schema_extra={
-            "example": {"response": "I found 3 flights from NYC to Paris", "session_id": "user123"}
+            "example": {
+                "response": "I found 3 flights from NYC to Paris",
+                "session_id": "3f2b8c1e-6a4d-4d57-9a0e-2f1c5b7d9e10",
+            }
         }
     )
 
@@ -69,6 +72,15 @@ class ConversationHistory(BaseModel):
             }
         }
     )
+
+
+class ConversationSummary(BaseModel):
+    """One row in the user's conversation list."""
+
+    session_id: uuid.UUID
+    title: str | None
+    updated_at: datetime
+    message_count: int
 
 
 class RegisterRequest(BaseModel):

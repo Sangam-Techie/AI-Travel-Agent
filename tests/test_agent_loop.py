@@ -43,6 +43,8 @@ async def test_calls_a_tool_then_answers_with_its_result():
     assert json.loads(tool_message["content"]) == {"city": "Pokhara", "temperature": 21}
     events = [t.get("event") for t in agent.get_traces()]
     assert "tool_start" in events and "tool_result" in events
+    result_trace = next(t for t in agent.get_traces() if t.get("event") == "tool_result")
+    assert isinstance(result_trace["latency_ms"], int) and result_trace["latency_ms"] >= 0
 
 
 async def test_unknown_tool_is_reported_to_the_model_not_raised():

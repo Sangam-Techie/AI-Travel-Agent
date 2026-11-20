@@ -372,6 +372,62 @@
   }
   .icon-btn:hover { color: var(--text); }
 
+  /* ---------- login / register overlay ---------- */
+  .auth {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(11, 30, 51, 0.96);
+  }
+  .auth[hidden] { display: none; }
+  .auth__card {
+    width: 100%;
+    max-width: 380px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 24px;
+  }
+  .auth__card h2 { margin: 0 0 4px; font-size: 20px; }
+  .auth__card p { margin: 0 0 18px; color: var(--text-muted); font-size: 13.5px; }
+  .auth__card label {
+    display: block;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin: 12px 0 6px;
+  }
+  .auth__card input {
+    width: 100%;
+    background: var(--ink);
+    border: 1px solid var(--line);
+    color: var(--text);
+    padding: 11px 12px;
+    border-radius: 8px;
+    font-size: 14.5px;
+    font-family: var(--sans);
+  }
+  .auth__error { min-height: 20px; margin: 12px 0 0; color: var(--danger); font-size: 13px; }
+  .auth__actions { display: flex; gap: 8px; margin-top: 8px; }
+  .auth__actions button {
+    flex: 1;
+    padding: 11px 0;
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+  }
+  .auth__primary { background: var(--accent); color: var(--ink); border: none; }
+  .auth__secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .auth__actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+
   @media (max-width: 520px) {
     .board__meta { text-align: left; }
     .msg { max-width: 100%; }
@@ -402,6 +458,7 @@
       <div class="board__actions">
         <button class="btn-ghost" id="newConvoBtn" type="button">New conversation</button>
         <button class="btn-ghost" id="traceToggleBtn" type="button">Trace log</button>
+        <button class="btn-ghost" id="logoutBtn" type="button" hidden>Log out</button>
       </div>
     </div>
 
@@ -434,6 +491,22 @@
     </div>
   </aside>
 
+  <div class="auth" id="auth" hidden>
+    <form class="auth__card" id="authForm">
+      <h2>&#9992; AI Travel Agent</h2>
+      <p>Log in to chat. Your conversations are saved to your account.</p>
+      <label for="authEmail">Email</label>
+      <input id="authEmail" type="email" autocomplete="email" required>
+      <label for="authPassword">Password (8+ characters)</label>
+      <input id="authPassword" type="password" autocomplete="current-password" minlength="8" required>
+      <p class="auth__error" id="authError" role="alert"></p>
+      <div class="auth__actions">
+        <button class="auth__primary" id="loginBtn" type="submit">Log in</button>
+        <button class="auth__secondary" id="registerBtn" type="button">Register</button>
+      </div>
+    </form>
+  </div>
+
 <script>
 (function () {
   "use strict";
@@ -441,26 +514,41 @@
   var API_BASE = location.origin;
   function apiUrl(path) { return API_BASE + path; }
 
-  function uuid() {
-    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
-    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
-      var r = Math.random() * 16 | 0, v = c === "x" ? r : (r & 0x3 | 0x8);
-      return v.toString(16);
-    });
+  var STORAGE_KEY = "ata_session_v1";
+  var TOKEN_KEY = "ata_token_v1";
+  var state = loadState();
+
+  // The login token. It lives in localStorage so a page refresh keeps you logged in.
+  // (Trade-off: any script on this page could read it, which is why escaping every piece
+  // of model output with esc() below matters.)
+  function getToken() {
+    try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; }
+  }
+  function setToken(t) {
+    try {
+      if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY);
+    } catch (e) { /* storage disabled */ }
   }
 
-  var STORAGE_KEY = "ata_session_v1";
-  var state = loadState();
+  // fetch() wrapper: adds the Authorization header, and on 401 sends the user back to login
+  async function authFetch(path, options) {
+    options = options || {};
+    options.headers = Object.assign({}, options.headers, { Authorization: "Bearer " + getToken() });
+    var res = await fetch(apiUrl(path), options);
+    if (res.status === 401) { showAuth("Your session expired. Please log in again."); }
+    return res;
+  }
 
   function loadState() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (parsed && parsed.sessionId) return parsed;
+        if (parsed && Array.isArray(parsed.messages)) return parsed;
       }
     } catch (e) { /* ignore corrupt storage */ }
-    return { sessionId: uuid(), messages: [] };
+    // sessionId stays null until the server creates the conversation on the first message
+    return { sessionId: null, messages: [] };
   }
 
   function persist() {
@@ -629,7 +717,9 @@
   async function safeErrorDetail(res) {
     try {
       var data = await res.json();
-      return data && data.detail;
+      var d = data && data.detail;
+      if (Array.isArray(d)) return d.map(function (x) { return x.msg; }).join("; ");
+      return d;
     } catch (e) { return null; }
   }
 
@@ -645,12 +735,24 @@
     var loadingEl = appendLoading();
 
     try {
-      var res = await fetch(apiUrl("/chat"), {
+      var res = await authFetch("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, session_id: state.sessionId }),
       });
 
+      // The saved conversation no longer exists on the server (deleted, or another account):
+      // start a fresh one and resend this message once.
+      if (res.status === 404 && state.sessionId) {
+        state.sessionId = null;
+        res = await authFetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text, session_id: null }),
+        });
+      }
+
+      if (res.status === 401) throw new Error("Please log in again.");
       if (!res.ok) {
         var detail = await safeErrorDetail(res);
         throw new Error(detail || ("The agent returned an error (HTTP " + res.status + ")."));
@@ -695,8 +797,10 @@
 
   document.getElementById("newConvoBtn").addEventListener("click", async function () {
     var oldId = state.sessionId;
-    try { await fetch(apiUrl("/session/" + oldId), { method: "DELETE" }); } catch (e) { /* best effort */ }
-    state = { sessionId: uuid(), messages: [] };
+    if (oldId) {
+      try { await authFetch("/session/" + oldId, { method: "DELETE" }); } catch (e) { /* best effort */ }
+    }
+    state = { sessionId: null, messages: [] };
     persist();
     updateSessionLabel();
     renderWelcome();
@@ -704,7 +808,7 @@
   });
 
   function updateSessionLabel() {
-    sessionLabel.textContent = "SESSION " + state.sessionId.slice(0, 8);
+    sessionLabel.textContent = "SESSION " + (state.sessionId ? state.sessionId.slice(0, 8) : "NEW");
   }
 
   // ---------- trace drawer ----------
@@ -744,8 +848,9 @@
   }
 
   async function refreshTraces() {
+    if (!state.sessionId) { renderTraces([]); return; }
     try {
-      var res = await fetch(apiUrl("/traces/" + state.sessionId));
+      var res = await authFetch("/traces/" + state.sessionId);
       if (!res.ok) { renderTraces([]); return; }
       var data = await res.json();
       renderTraces(data.traces);
@@ -791,9 +896,99 @@
   pingHealth();
   setInterval(pingHealth, 60000);
 
+  // ---------- login / register ----------
+  var authEl = document.getElementById("auth");
+  var authForm = document.getElementById("authForm");
+  var authEmail = document.getElementById("authEmail");
+  var authPassword = document.getElementById("authPassword");
+  var authError = document.getElementById("authError");
+  var loginBtn = document.getElementById("loginBtn");
+  var registerBtn = document.getElementById("registerBtn");
+  var logoutBtn = document.getElementById("logoutBtn");
+
+  function showAuth(message) {
+    setToken(null);
+    authError.textContent = message || "";
+    authEl.hidden = false;
+    logoutBtn.hidden = true;
+    authEmail.focus();
+  }
+
+  function hideAuth() {
+    authEl.hidden = true;
+    authError.textContent = "";
+    authPassword.value = "";
+    logoutBtn.hidden = false;
+    inputEl.focus();
+  }
+
+  function setAuthBusy(busy) {
+    loginBtn.disabled = busy;
+    registerBtn.disabled = busy;
+  }
+
+  async function postJson(path, body) {
+    var res = await fetch(apiUrl(path), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error((await safeErrorDetail(res)) || ("Request failed (HTTP " + res.status + ")."));
+    return res.json();
+  }
+
+  async function doLogin(email, password) {
+    var data = await postJson("/auth/login", { email: email, password: password });
+    // a different account must not see the previous account's cached chat
+    state = { sessionId: null, messages: [] };
+    persist();
+    setToken(data.access_token);
+    updateSessionLabel();
+    renderHistory();
+    hideAuth();
+  }
+
+  authForm.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    setAuthBusy(true);
+    authError.textContent = "";
+    try {
+      await doLogin(authEmail.value.trim(), authPassword.value);
+    } catch (err) {
+      authError.textContent = err.message;
+    } finally {
+      setAuthBusy(false);
+    }
+  });
+
+  registerBtn.addEventListener("click", async function () {
+    if (!authForm.reportValidity()) return;
+    setAuthBusy(true);
+    authError.textContent = "";
+    try {
+      var email = authEmail.value.trim();
+      var password = authPassword.value;
+      await postJson("/auth/register", { email: email, password: password });
+      await doLogin(email, password);
+    } catch (err) {
+      authError.textContent = err.message;
+    } finally {
+      setAuthBusy(false);
+    }
+  });
+
+  logoutBtn.addEventListener("click", function () {
+    state = { sessionId: null, messages: [] };
+    persist();
+    updateSessionLabel();
+    renderHistory();
+    showAuth("");
+  });
+
   // ---------- init ----------
   updateSessionLabel();
   renderHistory();
+  if (getToken()) { logoutBtn.hidden = false; } else { showAuth(""); }
 })();
 </script>
 </body>

@@ -1,4 +1,5 @@
 import json
+import time
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -24,6 +25,7 @@ class AgentLoop:
         max_iterations: int = 10,
         temperature: float = 0.7,
         max_tokens: int = 1500,
+        history: list[dict[str, Any]] | None = None,
     ):
         """
         Initialize the agent.
@@ -35,6 +37,9 @@ class AgentLoop:
             max_iterations: Default cap on tool-calling loops per run() call
             temperature: Default sampling temperature for LLM calls
             max_tokens: Default max output tokens for LLM calls
+            history: Earlier messages of this conversation (loaded from the database). The
+                system prompt is NOT part of it: it is rebuilt fresh on every request so
+                it always carries today's date.
         """
         self.llm = LLMClient()
         self.system_prompt = system_prompt
@@ -44,16 +49,14 @@ class AgentLoop:
         self.temperature = temperature
         self.max_tokens = max_tokens
 
-        # Conversation state - starts with system message
+        # Conversation state: the system message, then any earlier turns
         self.messages: list[dict[str, Any]] = [
-            {"role": "system", "content": system_prompt}
+            {"role": "system", "content": system_prompt},
+            *(history or []),
         ]
 
-        # Traces for debugging/observability
+        # Traces for debugging/observability (only the ones produced by THIS run)
         self.traces = []
-
-        # Tracked so a server can expire idle sessions
-        self.last_active = datetime.now()
 
     async def run(self, user_message: str, max_iterations: int | None = None) -> str:
         """
@@ -68,7 +71,6 @@ class AgentLoop:
             The agent's final response
         """
         max_iterations = max_iterations or self.default_max_iterations
-        self.last_active = datetime.now()
 
         # Add user message to history
         self.messages.append({"role": "user", "content": user_message})
@@ -154,6 +156,7 @@ class AgentLoop:
         tool_id = tool_call["id"]
         self.traces.append({"event": "tool_start", "tool_id": tool_id, "tool": tool_name, "args": tool_args_str})
 
+        started = time.perf_counter()
         print(f" Calling tool: {tool_name}")
         print(f" Arguments: {tool_args_str}")
 
@@ -170,7 +173,10 @@ class AgentLoop:
             result = await func(**tool_args)
             # Add result to messages
             self.messages.append({"role": "tool", "tool_call_id": tool_id, "name": tool_name, "content": json.dumps(result)})
-            self.traces.append({"event": "tool_result", "tool_id": tool_id, "tool": tool_name, "result": result})
+            self.traces.append({
+                "event": "tool_result", "tool_id": tool_id, "tool": tool_name, "result": result,
+                "latency_ms": round((time.perf_counter() - started) * 1000),
+            })
 
             print("Tool executed successfully")
 
@@ -180,7 +186,10 @@ class AgentLoop:
             print(f"{error_msg}")
 
             self.messages.append({"role": "tool", "tool_call_id": tool_id, "name": tool_name, "content": json.dumps({"error": error_msg})})
-            self.traces.append({"event": "tool_error", "tool_id": tool_id, "tool": tool_name, "error": error_msg})
+            self.traces.append({
+                "event": "tool_error", "tool_id": tool_id, "tool": tool_name, "error": error_msg,
+                "latency_ms": round((time.perf_counter() - started) * 1000),
+            })
 
     def get_traces(self):
         return self.traces
@@ -193,4 +202,3 @@ class AgentLoop:
         """Reset conversation to initial state."""
         self.messages = [{"role": "system", "content": self.system_prompt}]
         self.traces = []
-        self.last_active = datetime.now()
