@@ -1,12 +1,11 @@
 import uuid
 from datetime import datetime
-from functools import lru_cache
 
 from src.agents.base_agent import AgentLoop
 from src.api.config import settings
 from src.tools.itinerary_tools import ItineraryTools
 from src.tools.schemas import TOOL_MODELS
-from src.tools.travel_tools import TravelTools
+from src.tools.travel_tools import get_travel_tools
 
 # Tool definitions for the LLM
 TRAVEL_TOOLS = [
@@ -191,17 +190,6 @@ paper over it or pretend the search succeeded.
 
 Be friendly, professional, and helpful!"""
 
-
-
-@lru_cache(maxsize=1)
-def get_travel_tools() -> TravelTools:
-    """
-    One TravelTools for the whole process.
-
-    The server builds a new agent on every request, but TravelTools holds the cached Amadeus
-    OAuth token. A new instance per request would fetch a brand-new token every time.
-    """
-    return TravelTools()
 
 
 def create_travel_agent(

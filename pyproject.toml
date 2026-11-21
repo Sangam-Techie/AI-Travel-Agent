@@ -16,6 +16,7 @@ dependencies = [
     "python-dotenv>=1.2.1",
     "sqlalchemy[asyncio]>=2.0",
     "uvicorn>=0.40.0",
+    "mcp>=2.3.0",
 ]
 
 [build-system]

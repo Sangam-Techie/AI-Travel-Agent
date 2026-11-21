@@ -1,6 +1,7 @@
 import asyncio
 import re
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 import httpx
 
@@ -472,3 +473,13 @@ class TravelTools:
                 "message": "An error occurred while fetching the forecast.",
             }
 
+
+@lru_cache(maxsize=1)
+def get_travel_tools() -> TravelTools:
+    """
+    One TravelTools for the whole process.
+
+    The server builds a new agent on every request, but TravelTools holds the cached Amadeus
+    OAuth token. A new instance per request would fetch a brand-new token every time.
+    """
+    return TravelTools()
