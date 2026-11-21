@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -7,6 +8,8 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from src.llm_client import LLMClient
+
+logger = logging.getLogger(__name__)
 
 
 class AgentLoop:
@@ -85,7 +88,7 @@ class AgentLoop:
         iteration = 0
         while iteration < max_iterations:
             iteration += 1
-            print(f"\n--- Agent Loop Iteration {iteration} ---")
+            logger.debug("Agent loop iteration %d", iteration)
 
             try:
                 response = await self.llm.chat_with_tools(
@@ -129,11 +132,11 @@ class AgentLoop:
                 # Add to history
                 self.messages.append({"role": "assistant", "content": final_response})
 
-                print(f"Final response ready: {final_response[:100]}....")
+                logger.debug("Final response ready (%d chars)", len(final_response or ""))
                 return final_response
 
             # LLM wants to call tools
-            print(f"LLM requested {len(tool_calls)} tool call(s)")
+            logger.debug("LLM requested %d tool call(s)", len(tool_calls))
 
             # Add assistant message with tool calls to history
             self.messages.append({"role": "assistant", "content": assistant_message.get("content"), "tool_calls": tool_calls})
@@ -163,8 +166,7 @@ class AgentLoop:
         self.traces.append({"event": "tool_start", "tool_id": tool_id, "tool": tool_name, "args": tool_args_str})
 
         started = time.perf_counter()
-        print(f" Calling tool: {tool_name}")
-        print(f" Arguments: {tool_args_str}")
+        logger.info("Calling tool %s with %s", tool_name, tool_args_str[:300])
 
         try:
             # Parse arguments
@@ -190,7 +192,7 @@ class AgentLoop:
                 "latency_ms": round((time.perf_counter() - started) * 1000),
             })
 
-            print("Tool executed successfully")
+            logger.info("Tool %s finished in %d ms", tool_name, (time.perf_counter() - started) * 1000)
 
         except Exception as e:
             # If tool fails, tell the LLM about the error
@@ -201,7 +203,7 @@ class AgentLoop:
                 error_msg = f"Invalid arguments for {tool_name}: {problems}"
             else:
                 error_msg = f"Error executing {tool_name}: {str(e)}"
-            print(f"{error_msg}")
+            logger.warning(error_msg)
 
             self.messages.append({"role": "tool", "tool_call_id": tool_id, "name": tool_name, "content": json.dumps({"error": error_msg})})
             self.traces.append({

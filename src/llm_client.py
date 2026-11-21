@@ -1,9 +1,12 @@
 import asyncio
+import logging
 from typing import Any
 
 import httpx
 
 from src.api.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class LLMClient:
@@ -40,7 +43,7 @@ class LLMClient:
                 await asyncio.sleep(1.5 * (attempt + 1))
                 continue
 
-            print(f"API Error {response.status_code}: {response.text}")
+            logger.error("LLM API error %s: %s", response.status_code, response.text[:300])
             response.raise_for_status()
 
         # Should be unreachable, but keeps control flow explicit
