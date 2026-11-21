@@ -1,8 +1,10 @@
+import uuid
 from datetime import datetime
 from functools import lru_cache
 
 from src.agents.base_agent import AgentLoop
 from src.api.config import settings
+from src.tools.itinerary_tools import ItineraryTools
 from src.tools.schemas import TOOL_MODELS
 from src.tools.travel_tools import TravelTools
 
@@ -126,8 +128,40 @@ TRAVEL_TOOLS = [
 ]
 
 
-def _build_system_prompt() -> str:
+SAVE_ITINERARY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "save_itinerary",
+        "description": (
+            "Save a trip to the user's account so they can find it later. Call this ONLY when "
+            "the user explicitly asks to save, keep or bookmark a trip. Never save on your own."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short name, e.g. 'Paris in May'"},
+                "destination": {"type": "string", "description": "City or airport name"},
+                "departure_date": {"type": "string", "description": "YYYY-MM-DD"},
+                "return_date": {"type": "string", "description": "YYYY-MM-DD. Omit for one-way."},
+                "summary": {
+                    "type": "string",
+                    "description": "The chosen flight and weather outlook, in a sentence or two.",
+                },
+            },
+            "required": ["title", "destination", "departure_date"],
+        },
+    },
+}
+
+
+def _build_system_prompt(can_save: bool = False) -> str:
     today = datetime.now()
+    save_capability = (
+        "- Save a trip to the user's account (save_itinerary), but ONLY when they explicitly ask "
+        "you to save or keep it. After saving, tell them what you saved.\n"
+        if can_save
+        else ""
+    )
     return f"""You are an expert travel assistant with access to real-time flight and weather data.
 
 Today's date is {today:%Y-%m-%d} ({today:%A}). Use this to resolve relative dates like "next Friday" \
@@ -137,7 +171,7 @@ Your capabilities:
 - Look up IATA airport codes for cities (search_airports)
 - Search real flights with current prices, stops, and layovers (search_flights)
 - Check current weather (get_weather) or a forecast for a future travel date (get_weather_forecast)
-
+{save_capability}
 Guidelines:
 - Never guess an IATA airport code from memory if there's any ambiguity (multi-airport cities like \
 London or New York, or unfamiliar cities). Call search_airports first.
@@ -170,11 +204,17 @@ def get_travel_tools() -> TravelTools:
     return TravelTools()
 
 
-def create_travel_agent(history: list[dict] | None = None) -> AgentLoop:
+def create_travel_agent(
+    history: list[dict] | None = None,
+    user_id: uuid.UUID | None = None,
+    conversation_id: uuid.UUID | None = None,
+) -> AgentLoop:
     """
     Create a travel agent with real API tools, wired to the app's configured limits.
 
     `history` is the conversation so far (messages loaded from the database), if any.
+    When `user_id` and `conversation_id` are given, the agent also gets the save_itinerary
+    tool, bound to that user.
     """
     tools_instance = get_travel_tools()
 
@@ -185,9 +225,15 @@ def create_travel_agent(history: list[dict] | None = None) -> AgentLoop:
         "search_airports": tools_instance.search_airports,
     }
 
+    tools = list(TRAVEL_TOOLS)
+    can_save = user_id is not None and conversation_id is not None
+    if can_save:
+        tools.append(SAVE_ITINERARY_TOOL)
+        tool_functions["save_itinerary"] = ItineraryTools(user_id, conversation_id).save_itinerary
+
     return AgentLoop(
-        system_prompt=_build_system_prompt(),
-        tools=TRAVEL_TOOLS,
+        system_prompt=_build_system_prompt(can_save),
+        tools=tools,
         tool_functions=tool_functions,
         max_iterations=settings.max_agent_iterations,
         temperature=settings.agent_temperature,

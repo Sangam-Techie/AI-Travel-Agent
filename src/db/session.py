@@ -1,6 +1,7 @@
 """Database engine and session factory (async SQLAlchemy)."""
 from collections.abc import AsyncIterator
 
+from sqlalchemy import event
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -36,6 +37,15 @@ def build_engine_args(raw_url: str) -> tuple[str, dict]:
 _url, _connect_args = build_engine_args(settings.database_url)
 
 engine = create_async_engine(_url, connect_args=_connect_args, pool_pre_ping=True)
+
+if engine.dialect.name == "sqlite":
+    # SQLite ignores FOREIGN KEY constraints unless asked. Postgres always enforces them, so
+    # turn them on for the SQLite used in tests; otherwise ON DELETE rules would go untested.
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enforce_sqlite_foreign_keys(dbapi_connection, _record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 # expire_on_commit=False: objects stay readable after commit (no surprise lazy-loads in async code)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)

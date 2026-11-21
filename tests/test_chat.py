@@ -1,34 +1,7 @@
 import json
 import uuid
 
-import pytest
-
-from src.agents.travel_agent import create_travel_agent
-from tests.fakes import FakeLLM, text_reply, tool_call_reply
-
-
-@pytest.fixture
-def script_llm(monkeypatch):
-    """
-    Replace the real model with a scripted one for the whole /chat flow.
-
-    Usage:  llm = script_llm([text_reply("hi")])
-    Every agent the server creates will share this FakeLLM, so we can also inspect
-    exactly what the server sent to the "model".
-    """
-
-    def _install(responses):
-        llm = FakeLLM(responses)
-
-        def factory(history=None):
-            agent = create_travel_agent(history=history)
-            agent.llm = llm
-            return agent
-
-        monkeypatch.setattr("src.api.server.create_travel_agent", factory)
-        return llm
-
-    return _install
+from tests.fakes import text_reply, tool_call_reply
 
 
 async def test_chat_requires_login(client):
@@ -174,7 +147,7 @@ async def test_delete_removes_the_conversation(client, make_user, script_llm):
 async def test_agent_crash_returns_a_generic_500_without_leaking_details(
     client, make_user, monkeypatch
 ):
-    def boom(history=None):
+    def boom(history=None, **kwargs):
         raise RuntimeError("secret internal detail")
 
     monkeypatch.setattr("src.api.server.create_travel_agent", boom)

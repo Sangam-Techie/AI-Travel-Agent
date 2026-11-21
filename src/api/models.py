@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -81,6 +81,18 @@ class ConversationSummary(BaseModel):
     title: str | None
     updated_at: datetime
     message_count: int
+
+
+class ItineraryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    destination: str
+    departure_date: date
+    return_date: date | None
+    summary: str | None
+    created_at: datetime
 
 
 class RegisterRequest(BaseModel):

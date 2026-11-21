@@ -19,6 +19,7 @@ from src.api.models import (
     HealthResponse,
 )
 from src.api.routes.auth import router as auth_router
+from src.api.routes.itineraries import router as itineraries_router
 from src.auth.deps import get_current_user
 from src.db import repository as repo
 from src.db.models import Conversation, User
@@ -55,6 +56,7 @@ app = FastAPI(
 )
 
 app.include_router(auth_router)
+app.include_router(itineraries_router)
 
 # Add CORS middleware (allows frontend apps to call this API).
 # Configure ALLOWED_ORIGINS in .env for production instead of the "*" default.
@@ -136,7 +138,9 @@ async def chat(
 
     # 3. Run the agent on top of that history (stateless: a fresh agent per request).
     try:
-        agent = create_travel_agent(history=history)
+        agent = create_travel_agent(
+            history=history, user_id=user.id, conversation_id=conversation.id
+        )
         first_new_index = len(agent.messages)  # everything after this index is new this turn
         response = await agent.run(request.message)
     except Exception as e:

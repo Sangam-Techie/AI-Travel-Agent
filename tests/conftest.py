@@ -69,3 +69,31 @@ def _reset_shared_state():
     clear_weather_caches()
     yield
     clear_weather_caches()
+
+
+@pytest.fixture
+def script_llm(monkeypatch):
+    """
+    Replace the real model with a scripted one for the whole /chat flow.
+
+        llm = script_llm([text_reply("hi")])
+
+    Every agent the server creates shares this FakeLLM, so tests can also inspect exactly
+    what the server sent to the "model".
+    """
+    from tests.fakes import FakeLLM
+
+    def _install(responses):
+        from src.agents.travel_agent import create_travel_agent
+
+        llm = FakeLLM(responses)
+
+        def factory(history=None, **kwargs):
+            agent = create_travel_agent(history=history, **kwargs)
+            agent.llm = llm
+            return agent
+
+        monkeypatch.setattr("src.api.server.create_travel_agent", factory)
+        return llm
+
+    return _install
