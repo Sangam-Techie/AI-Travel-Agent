@@ -18,6 +18,7 @@ from src.api.models import (
     ConversationSummary,
     HealthResponse,
 )
+from src.api.ratelimit import limit_chat
 from src.api.routes.auth import router as auth_router
 from src.api.routes.itineraries import router as itineraries_router
 from src.auth.deps import get_current_user
@@ -109,7 +110,12 @@ async def health_check(db: AsyncSession = Depends(get_db)):
     )
 
 
-@app.post("/chat", response_model=ChatResponse, status_code=status.HTTP_201_CREATED)
+@app.post(
+    "/chat",
+    response_model=ChatResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_chat)],
+)
 async def chat(
     request: ChatRequest,
     user: User = Depends(get_current_user),

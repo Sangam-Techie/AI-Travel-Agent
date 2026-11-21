@@ -6,7 +6,7 @@ services:
     buildCommand: curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env && uv sync --frozen
     # Prefixed with 'uv run' to execute within the uv environment
     # Apply database migrations, then start the server
-    startCommand: uv run alembic upgrade head && uv run uvicorn src.api.server:app --host 0.0.0.0 --port $PORT
+    startCommand: uv run alembic upgrade head && uv run uvicorn src.api.server:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
     envVars:
       - key: GROQ_API_KEY
         sync: false

@@ -63,12 +63,17 @@ def make_user(client):
 
 @pytest.fixture(autouse=True)
 def _reset_shared_state():
-    """Module-level caches must not leak from one test into the next."""
+    """Module-level caches and rate-limit counters must not leak from one test into the next."""
+    from src.api.ratelimit import chat_limiter, login_limiter
     from src.tools.travel_tools import clear_weather_caches
 
     clear_weather_caches()
+    chat_limiter.reset()
+    login_limiter.reset()
     yield
     clear_weather_caches()
+    chat_limiter.reset()
+    login_limiter.reset()
 
 
 @pytest.fixture

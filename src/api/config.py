@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
 
+    # Rate limits (requests per minute)
+    rate_limit_chat_per_minute: int = 20  # per user
+    rate_limit_login_per_minute: int = 10  # per IP + email
+
     # CORS - restrict this in production via the ALLOWED_ORIGINS env var,
     # e.g. ALLOWED_ORIGINS=["https://your-frontend.onrender.com"]
     allowed_origins: list[str]

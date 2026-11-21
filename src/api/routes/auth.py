@@ -1,11 +1,12 @@
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.models import LoginRequest, RegisterRequest, TokenResponse, UserOut
+from src.api.ratelimit import limit_login
 from src.auth.deps import get_current_user
 from src.auth.security import DUMMY_HASH, create_access_token, hash_password, verify_password
 from src.db.models import User
@@ -38,7 +39,8 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
+async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends(get_db)):
+    limit_login(request, body.email)
     user = await db.scalar(select(User).where(User.email == body.email.lower()))
 
     # Always run one password check, and give the same error for "unknown email" and
