@@ -18,6 +18,7 @@ your account. Built with FastAPI, async SQLAlchemy, Alembic, JWT auth, Docker an
 - **Persistent memory**: messages, tool calls, results and traces are stored in PostgreSQL, so history survives restarts and the API holds no per-user state in memory.
 - **Validated tool calls**: the model's JSON arguments are validated and coerced with Pydantic before any external API is touched; invalid calls get a precise error the model can correct.
 - **Observability**: every model step, tool call, result, error and tool latency is stored in `agent_traces` and shown in the UI's trace drawer.
+- **Chat UI with your history**: log in or register in the browser, reopen or delete past conversations, and see or delete the trips the agent saved for you (a single static page, no build step).
 - **MCP server**: the same tools are exposed over the Model Context Protocol (see below).
 - **Evaluation harness**: 23 labelled prompts that measure tool-selection and argument accuracy, latency and token use.
 
@@ -202,7 +203,7 @@ src/
 alembic/      database migrations
 evals/        tool-selection evaluation (cases, scoring, runner)
 tests/        pytest suite
-static/       single-file chat UI
+static/       single-file chat UI (login, chat, conversation list, saved trips, trace log)
 scripts/      manual check of the live APIs (needs real keys)
 ```
 
