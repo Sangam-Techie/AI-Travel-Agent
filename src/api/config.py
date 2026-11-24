@@ -21,9 +21,12 @@ class Settings(BaseSettings):
     # API keys (already in .env)
     groq_api_key: str
     groq_model: str = "llama-3.3-70b-versatile"
-    amadeus_api_key: str
-    amadeus_api_secret: str
+    serpapi_api_key: str  # flight search (Google Flights via SerpApi)
     openweather_api_key: str
+
+    # SerpApi's free plan allows 250 searches a month, so flight searches are capped per day
+    # (8 a day is about 240 a month). 0 or less removes the cap.
+    flight_searches_per_day: int = 8
 
     # Agent Settings
     max_agent_iterations: int = 5

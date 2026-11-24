@@ -29,11 +29,14 @@ from src.tools.schemas import DATE, IATA
 from src.tools.travel_tools import get_travel_tools
 
 logging.basicConfig(level=logging.INFO)  # stderr by default
+# httpx logs every request URL at INFO, and our API keys are sent as query parameters
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 mcp = MCPServer(
     "travel-tools",
     instructions=(
-        "Live flight search (Amadeus test environment) and weather (OpenWeatherMap). "
+        "Flight search (Google Flights data), offline airport lookup and weather (OpenWeatherMap). "
         "Resolve city names to IATA codes with search_airports before searching flights."
     ),
 )

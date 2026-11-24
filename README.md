@@ -12,7 +12,7 @@ your account. Built with FastAPI, async SQLAlchemy, Alembic, JWT auth, Docker an
 ## Features
 
 - **Agent loop built from scratch**: the model decides when to call a tool and when to answer; capped iterations, tool errors are fed back to the model instead of crashing the request.
-- **Four live-data tools**: airport lookup and flight search (Amadeus), current weather and 5-day forecast (OpenWeatherMap).
+- **Four live-data tools**: airport lookup (offline dataset), flight search (Google Flights via SerpApi), current weather and 5-day forecast (OpenWeatherMap).
 - **A tool that changes state**: `save_itinerary` writes a trip to the database, bound to the logged-in user (the model never supplies a user id), idempotent, and only used when the user asks.
 - **Accounts and security**: register/login, argon2id password hashing, short-lived JWTs, every conversation query scoped by `user_id`, per-user `/chat` rate limit and per-account login throttling.
 - **Persistent memory**: messages, tool calls, results and traces are stored in PostgreSQL, so history survives restarts and the API holds no per-user state in memory.
@@ -31,7 +31,8 @@ flowchart LR
     API --> AGENT[Agent loop]
     AGENT -->|chat completions| LLM[Groq LLM]
     AGENT --> TOOLS{Tools}
-    TOOLS --> AMA[Amadeus<br/>flights, airports]
+    TOOLS --> FLT[SerpApi Google Flights<br/>flights, cached, daily cap]
+    TOOLS --> APT[airportsdata<br/>offline airport lookup]
     TOOLS --> OWM[OpenWeatherMap<br/>weather, cached]
     TOOLS --> SAVE[save_itinerary]
     API <--> DB[(PostgreSQL)]
@@ -69,8 +70,8 @@ Interactive docs at `/docs`.
 
 ## Quick start
 
-You need three free API keys: [Groq](https://console.groq.com/), [Amadeus](https://developers.amadeus.com/)
-(test environment) and [OpenWeatherMap](https://openweathermap.org/api).
+You need three free API keys: [Groq](https://console.groq.com/), [SerpApi](https://serpapi.com/)
+(free plan: 250 searches a month) and [OpenWeatherMap](https://openweathermap.org/api).
 
 ```bash
 git clone https://github.com/Sangam-Techie/AI-Travel-Agent.git
@@ -100,7 +101,8 @@ Open http://localhost:8000, register, and ask for flights or weather.
 | Variable | Required | Default | Notes |
 |---|---|---|---|
 | `GROQ_API_KEY` | yes | | LLM provider |
-| `AMADEUS_API_KEY`, `AMADEUS_API_SECRET` | yes | | Flights (test environment) |
+| `SERPAPI_API_KEY` | yes | | Flights (SerpApi Google Flights) |
+| `FLIGHT_SEARCHES_PER_DAY` | no | `8` | Daily cap on SerpApi calls (8 a day stays under the free 250 a month); `0` removes the cap |
 | `OPENWEATHER_API_KEY` | yes | | Weather |
 | `JWT_SECRET` | yes | | 32+ characters, the app refuses to start otherwise |
 | `ALLOWED_ORIGINS` | yes | | JSON list, e.g. `["http://localhost:8000"]` |
@@ -119,12 +121,12 @@ uv run pytest
 ```
 
 GitHub Actions runs both on every push and pull request. Tests need no network, no API keys and no
-Postgres: the LLM is a scripted fake, Amadeus/OpenWeather are mocked with `respx`, and the database is
+Postgres: the LLM is a scripted fake, SerpApi/OpenWeather are mocked with `respx`, and the database is
 SQLite with foreign keys enforced. Migrations are checked separately against real PostgreSQL
 (`alembic upgrade head`, `downgrade -1`, `alembic check`).
 
 What is covered: the agent loop (tool calls, unknown tools, bad arguments, iteration cap, LLM outage),
-the tool parsers (sorting, tagging, date validation, empty results, token refresh on 401), auth,
+the tool parsers (sorting, tagging, date validation, empty results, retries on 5xx), the daily search cap, auth,
 **cross-user isolation on every conversation and itinerary route**, rate limiting, caching, and the MCP server over a real stdio subprocess.
 
 ## Evaluation
@@ -185,7 +187,8 @@ validation and weather cache.
 - **Responses are not streamed**; the user waits for the full answer.
 - **Conversation history is replayed in full** with every request. Long chats would need truncation or summarisation.
 - **Two simultaneous requests to the same conversation can interleave their messages**: both load the same history, then both append. Fixing it needs a row lock (`SELECT ... FOR UPDATE`) or a version check; the UI sends one message at a time, so it does not show up in normal use.
-- **Amadeus runs in its test environment**, which has limited and sometimes empty flight inventory.
+- **Flight data comes from a third-party service** that reads Google Flights; it is not an airline-authorised booking API. Prices are indicative and not guaranteed, identical searches are cached for 15 minutes, and the app stops calling the provider after `FLIGHT_SEARCHES_PER_DAY` searches a day (cached answers still work).
+- **Round-trip prices cover the whole trip**, but only the outbound flight is described in the results.
 - **A failed agent run leaves an empty conversation row.**
 - **The MCP server needs the full `.env`**, even though it only uses the flight and weather keys.
 
@@ -195,7 +198,7 @@ validation and weather cache.
 src/
   api/        FastAPI app, routes, schemas, settings, rate limiting
   agents/     agent loop (base_agent.py) and the travel agent's prompt and tools
-  tools/      Amadeus + OpenWeather tools, TTL cache, argument schemas, save_itinerary
+  tools/      flight provider (SerpApi), offline airport lookup, daily budget, OpenWeather tools, TTL cache, argument schemas, save_itinerary
   db/         SQLAlchemy models, async session, repository (all conversation queries)
   auth/       password hashing, JWT, current-user dependency
   llm_client.py   Groq client with retry on 429/5xx

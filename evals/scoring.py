@@ -115,7 +115,7 @@ def render_markdown(summary: dict, results: list[CaseResult], meta: dict) -> str
         f"- Date: {meta['date']}",
         f"- {summary['cases']} cases x {meta['runs_per_case']} run(s) = {summary['runs']} runs",
         "- Flight and weather APIs are stubbed, so this measures the MODEL's behaviour: which tools it",
-        "  picks and with what arguments. Latency is therefore LLM time, not Amadeus/OpenWeather time.",
+        "  picks and with what arguments. Latency is therefore LLM time, not flight/OpenWeather time.",
         "",
         "| Metric | Value |",
         "|---|---|",

@@ -7,7 +7,7 @@ Evaluate how well the agent chooses tools.
     uv run python -m evals.run_eval --out evals/RESULTS.md
 
 Needs GROQ_API_KEY (and the other settings) in .env, like the app itself. The model is REAL;
-the Amadeus / OpenWeather tools are replaced by stubs, so the eval is fast, cheap and does not
+the flight / OpenWeather tools are replaced by stubs, so the eval is fast, cheap and does not
 depend on API quota or on what flights happen to exist today.
 """
 import argparse

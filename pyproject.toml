@@ -17,6 +17,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0",
     "uvicorn>=0.40.0",
     "mcp>=2.3.0",
+    "airportsdata>=20260101",
 ]
 
 [build-system]

@@ -4,7 +4,7 @@ Pydantic models for the arguments the LLM passes to each tool.
 The model generates these arguments as JSON text, so they can be wrong in ways normal
 function calls never are: numbers sent as strings ("2"), made-up extra fields, or an
 airport code that is not three letters. Validating here means a bad call gets a precise
-error message that the model can read and correct itself, instead of reaching Amadeus.
+error message that the model can read and correct itself, instead of reaching the flight API.
 """
 from datetime import date
 from typing import Literal

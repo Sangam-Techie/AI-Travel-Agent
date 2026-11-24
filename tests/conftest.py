@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 os.environ["GROQ_API_KEY"] = "test-groq-key"
-os.environ["AMADEUS_API_KEY"] = "test-amadeus-key"
-os.environ["AMADEUS_API_SECRET"] = "test-amadeus-secret"
+os.environ["SERPAPI_API_KEY"] = "test-serpapi-key"
+os.environ["FLIGHT_SEARCHES_PER_DAY"] = "8"
 os.environ["OPENWEATHER_API_KEY"] = "test-weather-key"
 os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-0123"
 os.environ["ALLOWED_ORIGINS"] = '["http://localhost:8000"]'
@@ -65,9 +65,10 @@ def make_user(client):
 def _reset_shared_state():
     """Module-level caches and rate-limit counters must not leak from one test into the next."""
     from src.api.ratelimit import chat_limiter, login_limiter
-    from src.tools.travel_tools import clear_weather_caches
+    from src.tools.travel_tools import clear_weather_caches, reset_flight_state
 
     clear_weather_caches()
+    reset_flight_state()
     chat_limiter.reset()
     login_limiter.reset()
     yield

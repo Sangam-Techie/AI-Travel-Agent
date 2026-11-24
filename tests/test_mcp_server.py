@@ -44,7 +44,7 @@ async def test_calling_a_tool_returns_structured_data(respx_mock):
 
 
 async def test_invalid_arguments_are_rejected_before_any_api_call(respx_mock):
-    flights = respx_mock.get("https://test.api.amadeus.com/v2/shopping/flight-offers")
+    flights = respx_mock.get("https://serpapi.com/search.json")
 
     async with Client(mcp) as client:
         bad_code = await client.call_tool("search_flights", {"origin": "New York", "destination": "CDG"})
