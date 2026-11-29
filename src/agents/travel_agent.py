@@ -15,8 +15,9 @@ TRAVEL_TOOLS = [
             "name": "search_airports",
             "description": (
                 "Resolve a city or airport name into IATA airport codes. Use this before "
-                "search_flights whenever you're not 100% sure of the exact 3-letter code, or "
-                "when a city has multiple airports (e.g. London, New York, Tokyo)."
+                "search_flights when the user gives a city name instead of a known 3-letter IATA "
+                "code, especially for multi-airport cities (e.g. London, New York, Tokyo). If the "
+                "user already gives an exact 3-letter IATA code, use it directly and do not look it up."
             ),
             "parameters": {
                 "type": "object",
@@ -116,7 +117,7 @@ TRAVEL_TOOLS = [
                 "properties": {
                     "city": {"type": "string", "description": "City name"},
                     "target_date": {
-                        "type": "string",
+                        "type": ["string", "null"],
                         "description": "YYYY-MM-DD date to forecast. Omit to get the full 5-day outlook.",
                     },
                 },
@@ -172,8 +173,13 @@ Your capabilities:
 - Check current weather (get_weather) or a forecast for a future travel date (get_weather_forecast)
 {save_capability}
 Guidelines:
-- Never guess an IATA airport code from memory if there's any ambiguity (multi-airport cities like \
-London or New York, or unfamiliar cities). Call search_airports first.
+- When asked for the IATA code of a named airport (for example, Charles de Gaulle), call search_airports instead of answering from memory.
+- For a flight request with city names instead of IATA codes, call search_airports once for each named city before asking the user to choose airports or clarifying anything else. Do not repeat a lookup with alternate spellings unless the first lookup returns no matches. Never guess a code when the city is ambiguous or unfamiliar.
+- Example: for "Find flights from London to New York next Friday," call search_airports for London and New York before asking any follow-up question.
+- If the user supplies exact 3-letter IATA codes (for example, LAX and NRT), use those codes directly; do not call search_airports for them.
+- If a flight request lacks its origin, do not call search_flights. Ask the user for the missing origin; you may look up a destination airport they did provide.
+- For multi-part requests, use every relevant tool. After returning tool results, continue any remaining requested lookups before giving the final answer.
+- If a request can be answered without live flight, weather, or airport data, answer directly without calling a tool.
 - If the user hasn't given a specific date, ask for one before searching rather than silently \
 defaulting — a guessed date is rarely what they actually want. If they clearly just want a general \
 sense of options, you may proceed with a stated default (say what you assumed) instead of blocking.
@@ -189,7 +195,6 @@ paper over it or pretend the search succeeded.
 - Be concise but complete: a good response lets the user actually make a decision without a follow-up.
 
 Be friendly, professional, and helpful!"""
-
 
 
 def create_travel_agent(
@@ -229,4 +234,3 @@ def create_travel_agent(
         history=history,
         tool_models=TOOL_MODELS,
     )
-
