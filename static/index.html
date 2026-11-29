@@ -372,6 +372,130 @@
   }
   .icon-btn:hover { color: var(--text); }
 
+  /* ---------- library drawer: past conversations + saved trips ---------- */
+  .library-drawer {
+    position: fixed;
+    top: 0; left: -380px;
+    width: 360px; max-width: 92vw;
+    height: 100dvh;
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+    transition: left 0.2s ease;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+  }
+  .library-drawer.open { left: 0; }
+  .library-drawer .trace-drawer__body { gap: 6px; }
+  .lib-section {
+    margin: 10px 0 2px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .lib-item {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--ink);
+  }
+  .lib-item--current { border-color: var(--accent); }
+  .lib-open {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    background: transparent;
+    border: none;
+    color: var(--text);
+    padding: 9px 10px;
+    font-size: 13px;
+  }
+  .lib-open:disabled { cursor: default; }
+  .lib-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .lib-meta {
+    display: block;
+    margin-top: 2px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .lib-note { display: block; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
+  .lib-del {
+    background: transparent;
+    border: none;
+    border-left: 1px solid var(--line);
+    color: var(--text-muted);
+    padding: 0 12px;
+    font-size: 14px;
+  }
+  .lib-del:hover { color: var(--danger); }
+  .lib-empty { color: var(--text-muted); font-size: 13px; margin: 4px 0; }
+  .lib-status { min-height: 18px; margin: 0; padding: 0 16px 8px; color: var(--danger); font-size: 12.5px; }
+
+  /* ---------- login / register overlay ---------- */
+  .auth {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(11, 30, 51, 0.96);
+  }
+  .auth[hidden] { display: none; }
+  .auth__card {
+    width: 100%;
+    max-width: 380px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 24px;
+  }
+  .auth__card h2 { margin: 0 0 4px; font-size: 20px; }
+  .auth__card p { margin: 0 0 18px; color: var(--text-muted); font-size: 13.5px; }
+  .auth__card label {
+    display: block;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin: 12px 0 6px;
+  }
+  .auth__card input {
+    width: 100%;
+    background: var(--ink);
+    border: 1px solid var(--line);
+    color: var(--text);
+    padding: 11px 12px;
+    border-radius: 8px;
+    font-size: 14.5px;
+    font-family: var(--sans);
+  }
+  .auth__error { min-height: 20px; margin: 12px 0 0; color: var(--danger); font-size: 13px; }
+  .auth__actions { display: flex; gap: 8px; margin-top: 8px; }
+  .auth__actions button {
+    flex: 1;
+    padding: 11px 0;
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+  }
+  .auth__primary { background: var(--accent); color: var(--ink); border: none; }
+  .auth__secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .auth__actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+
   @media (max-width: 520px) {
     .board__meta { text-align: left; }
     .msg { max-width: 100%; }
@@ -401,7 +525,9 @@
       </div>
       <div class="board__actions">
         <button class="btn-ghost" id="newConvoBtn" type="button">New conversation</button>
+        <button class="btn-ghost" id="libraryToggleBtn" type="button">Chats &amp; trips</button>
         <button class="btn-ghost" id="traceToggleBtn" type="button">Trace log</button>
+        <button class="btn-ghost" id="logoutBtn" type="button" hidden>Log out</button>
       </div>
     </div>
 
@@ -420,9 +546,23 @@
 
     <div class="footer-bar">
       <span id="sessionLabel">SESSION &mdash;</span>
-      <span>Amadeus + OpenWeatherMap live data</span>
+      <span>Google Flights + OpenWeatherMap live data</span>
     </div>
   </div>
+
+  <aside class="library-drawer" id="libraryDrawer" aria-label="Your conversations and saved trips">
+    <div class="trace-drawer__head">
+      <span>Chats &amp; trips</span>
+      <button class="icon-btn" id="libraryCloseBtn" type="button" aria-label="Close">&#10005;</button>
+    </div>
+    <p class="lib-status" id="libStatus" role="status"></p>
+    <div class="trace-drawer__body">
+      <div class="lib-section">Saved trips</div>
+      <div id="tripList"></div>
+      <div class="lib-section">Conversations</div>
+      <div id="convoList"></div>
+    </div>
+  </aside>
 
   <aside class="trace-drawer" id="traceDrawer">
     <div class="trace-drawer__head">
@@ -434,6 +574,22 @@
     </div>
   </aside>
 
+  <div class="auth" id="auth" hidden>
+    <form class="auth__card" id="authForm">
+      <h2>&#9992; AI Travel Agent</h2>
+      <p>Log in to chat. Your conversations are saved to your account.</p>
+      <label for="authEmail">Email</label>
+      <input id="authEmail" type="email" autocomplete="email" required>
+      <label for="authPassword">Password (8+ characters)</label>
+      <input id="authPassword" type="password" autocomplete="current-password" minlength="8" required>
+      <p class="auth__error" id="authError" role="alert"></p>
+      <div class="auth__actions">
+        <button class="auth__primary" id="loginBtn" type="submit">Log in</button>
+        <button class="auth__secondary" id="registerBtn" type="button">Register</button>
+      </div>
+    </form>
+  </div>
+
 <script>
 (function () {
   "use strict";
@@ -441,26 +597,41 @@
   var API_BASE = location.origin;
   function apiUrl(path) { return API_BASE + path; }
 
-  function uuid() {
-    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
-    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
-      var r = Math.random() * 16 | 0, v = c === "x" ? r : (r & 0x3 | 0x8);
-      return v.toString(16);
-    });
+  var STORAGE_KEY = "ata_session_v1";
+  var TOKEN_KEY = "ata_token_v1";
+  var state = loadState();
+
+  // The login token. It lives in localStorage so a page refresh keeps you logged in.
+  // (Trade-off: any script on this page could read it, which is why escaping every piece
+  // of model output with esc() below matters.)
+  function getToken() {
+    try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; }
+  }
+  function setToken(t) {
+    try {
+      if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY);
+    } catch (e) { /* storage disabled */ }
   }
 
-  var STORAGE_KEY = "ata_session_v1";
-  var state = loadState();
+  // fetch() wrapper: adds the Authorization header, and on 401 sends the user back to login
+  async function authFetch(path, options) {
+    options = options || {};
+    options.headers = Object.assign({}, options.headers, { Authorization: "Bearer " + getToken() });
+    var res = await fetch(apiUrl(path), options);
+    if (res.status === 401) { showAuth("Your session expired. Please log in again."); }
+    return res;
+  }
 
   function loadState() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (parsed && parsed.sessionId) return parsed;
+        if (parsed && Array.isArray(parsed.messages)) return parsed;
       }
     } catch (e) { /* ignore corrupt storage */ }
-    return { sessionId: uuid(), messages: [] };
+    // sessionId stays null until the server creates the conversation on the first message
+    return { sessionId: null, messages: [] };
   }
 
   function persist() {
@@ -520,7 +691,9 @@
 
     var meta = document.createElement("div");
     meta.className = "msg__meta";
-    meta.textContent = (role === "user" ? "You" : "Agent") + " \u00b7 " + timeLabel(ts || Date.now());
+    // ts === null means "unknown" (messages reloaded from the server carry no time): show none
+    meta.textContent = (role === "user" ? "You" : "Agent") +
+      (ts === null ? "" : " \u00b7 " + timeLabel(ts || Date.now()));
     wrap.appendChild(meta);
 
     var bubble = document.createElement("div");
@@ -629,7 +802,9 @@
   async function safeErrorDetail(res) {
     try {
       var data = await res.json();
-      return data && data.detail;
+      var d = data && data.detail;
+      if (Array.isArray(d)) return d.map(function (x) { return x.msg; }).join("; ");
+      return d;
     } catch (e) { return null; }
   }
 
@@ -645,12 +820,24 @@
     var loadingEl = appendLoading();
 
     try {
-      var res = await fetch(apiUrl("/chat"), {
+      var res = await authFetch("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, session_id: state.sessionId }),
       });
 
+      // The saved conversation no longer exists on the server (deleted, or another account):
+      // start a fresh one and resend this message once.
+      if (res.status === 404 && state.sessionId) {
+        state.sessionId = null;
+        res = await authFetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text, session_id: null }),
+        });
+      }
+
+      if (res.status === 401) throw new Error("Please log in again.");
       if (!res.ok) {
         var detail = await safeErrorDetail(res);
         throw new Error(detail || ("The agent returned an error (HTTP " + res.status + ")."));
@@ -667,6 +854,7 @@
       persist();
 
       if (traceDrawerOpen) refreshTraces();
+      if (libraryOpen) { loadConversations(); loadTrips(); }
     } catch (err) {
       loadingEl._stop();
       loadingEl.remove();
@@ -693,18 +881,20 @@
     if (q) sendMessage(q);
   });
 
-  document.getElementById("newConvoBtn").addEventListener("click", async function () {
-    var oldId = state.sessionId;
-    try { await fetch(apiUrl("/session/" + oldId), { method: "DELETE" }); } catch (e) { /* best effort */ }
-    state = { sessionId: uuid(), messages: [] };
+  // The old conversation is kept on the server: it stays in the "Conversations" list and can be
+  // reopened or deleted from there.
+  document.getElementById("newConvoBtn").addEventListener("click", function () {
+    if (sending) return;
+    state = { sessionId: null, messages: [] };
     persist();
     updateSessionLabel();
     renderWelcome();
     traceBody.innerHTML = '<p class="trace-empty">Send a message, then open this panel to see each step the agent took.</p>';
+    if (libraryOpen) loadConversations();
   });
 
   function updateSessionLabel() {
-    sessionLabel.textContent = "SESSION " + state.sessionId.slice(0, 8);
+    sessionLabel.textContent = "SESSION " + (state.sessionId ? state.sessionId.slice(0, 8) : "NEW");
   }
 
   // ---------- trace drawer ----------
@@ -744,8 +934,9 @@
   }
 
   async function refreshTraces() {
+    if (!state.sessionId) { renderTraces([]); return; }
     try {
-      var res = await fetch(apiUrl("/traces/" + state.sessionId));
+      var res = await authFetch("/traces/" + state.sessionId);
       if (!res.ok) { renderTraces([]); return; }
       var data = await res.json();
       renderTraces(data.traces);
@@ -791,9 +982,270 @@
   pingHealth();
   setInterval(pingHealth, 60000);
 
+  // ---------- library drawer: saved trips + past conversations ----------
+  var libraryDrawer = document.getElementById("libraryDrawer");
+  var convoListEl = document.getElementById("convoList");
+  var tripListEl = document.getElementById("tripList");
+  var libStatus = document.getElementById("libStatus");
+  var libraryOpen = false;
+
+  function setLibraryOpen(open) {
+    libraryOpen = open;
+    libraryDrawer.classList.toggle("open", open);
+    libStatus.textContent = "";
+    if (open) { loadTrips(); loadConversations(); }
+  }
+
+  function noteEl(text) {
+    var p = document.createElement("p");
+    p.className = "lib-empty";
+    p.textContent = text;
+    return p;
+  }
+
+  function shortDate(iso) {
+    try { return new Date(iso).toLocaleDateString([], { day: "2-digit", month: "short", year: "numeric" }); }
+    catch (e) { return ""; }
+  }
+
+  // Everything below uses textContent (never innerHTML) because titles and summaries come from
+  // user input and model output.
+  function buildItem(opts) {
+    var item = document.createElement("div");
+    item.className = "lib-item" + (opts.current ? " lib-item--current" : "");
+    var open = document.createElement("button");
+    open.type = "button";
+    open.className = "lib-open";
+    var title = document.createElement("span");
+    title.className = "lib-title";
+    title.textContent = opts.title;
+    var meta = document.createElement("span");
+    meta.className = "lib-meta";
+    meta.textContent = opts.meta;
+    open.appendChild(title);
+    open.appendChild(meta);
+    if (opts.note) {
+      var note = document.createElement("span");
+      note.className = "lib-note";
+      note.textContent = opts.note;
+      open.appendChild(note);
+    }
+    if (opts.onOpen) open.addEventListener("click", opts.onOpen); else open.disabled = true;
+    var del = document.createElement("button");
+    del.type = "button";
+    del.className = "lib-del";
+    del.setAttribute("aria-label", opts.deleteLabel);
+    del.textContent = "\u2715";
+    del.addEventListener("click", opts.onDelete);
+    item.appendChild(open);
+    item.appendChild(del);
+    return item;
+  }
+
+  async function loadConversations() {
+    try {
+      var res = await authFetch("/conversations");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var rows = await res.json();
+      convoListEl.innerHTML = "";
+      if (!rows.length) { convoListEl.appendChild(noteEl("No conversations yet.")); return; }
+      rows.forEach(function (c) {
+        convoListEl.appendChild(buildItem({
+          title: c.title || "Untitled conversation",
+          meta: shortDate(c.updated_at) + " \u00b7 " + c.message_count + " messages",
+          current: c.session_id === state.sessionId,
+          deleteLabel: "Delete conversation",
+          onOpen: function () { openConversation(c.session_id); },
+          onDelete: function () { deleteConversation(c.session_id); },
+        }));
+      });
+    } catch (e) {
+      convoListEl.innerHTML = "";
+      convoListEl.appendChild(noteEl("Couldn't load conversations."));
+    }
+  }
+
+  async function loadTrips() {
+    try {
+      var res = await authFetch("/itineraries");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var rows = await res.json();
+      tripListEl.innerHTML = "";
+      if (!rows.length) {
+        tripListEl.appendChild(noteEl("No saved trips. Ask the agent to \u201csave this trip\u201d."));
+        return;
+      }
+      rows.forEach(function (t) {
+        var dates = t.return_date ? t.departure_date + " \u2192 " + t.return_date : t.departure_date;
+        tripListEl.appendChild(buildItem({
+          title: t.title,
+          meta: t.destination + " \u00b7 " + dates,
+          note: t.summary,
+          deleteLabel: "Delete saved trip",
+          onDelete: function () { deleteTrip(t.id, t.title); },
+        }));
+      });
+    } catch (e) {
+      tripListEl.innerHTML = "";
+      tripListEl.appendChild(noteEl("Couldn't load saved trips."));
+    }
+  }
+
+  async function openConversation(id) {
+    if (sending) { libStatus.textContent = "Wait for the current answer to finish first."; return; }
+    libStatus.textContent = "";
+    try {
+      var res = await authFetch("/history/" + id);
+      if (res.status === 404) { libStatus.textContent = "That conversation no longer exists."; loadConversations(); return; }
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var data = await res.json();
+      // Show only what a person said and the agent's final answers; tool calls and tool results
+      // are in the trace log.
+      var shown = data.messages.filter(function (m) {
+        return (m.role === "user" || m.role === "assistant") && m.content && !m.tool_calls;
+      }).map(function (m) {
+        return { role: m.role === "user" ? "user" : "agent", content: m.content, time: null };
+      });
+      state = { sessionId: id, messages: shown };
+      persist();
+      updateSessionLabel();
+      renderHistory();
+      if (traceDrawerOpen) refreshTraces();
+      loadConversations();
+    } catch (e) {
+      libStatus.textContent = "Couldn't open that conversation.";
+    }
+  }
+
+  async function deleteConversation(id) {
+    if (!window.confirm("Delete this conversation? This cannot be undone.")) return;
+    libStatus.textContent = "";
+    try {
+      var res = await authFetch("/session/" + id, { method: "DELETE" });
+      if (!res.ok && res.status !== 404) throw new Error("HTTP " + res.status);
+      if (state.sessionId === id) {
+        state = { sessionId: null, messages: [] };
+        persist();
+        updateSessionLabel();
+        renderWelcome();
+      }
+      loadConversations();
+    } catch (e) {
+      libStatus.textContent = "Couldn't delete that conversation.";
+    }
+  }
+
+  async function deleteTrip(id, title) {
+    if (!window.confirm("Delete the saved trip \u201c" + title + "\u201d?")) return;
+    libStatus.textContent = "";
+    try {
+      var res = await authFetch("/itineraries/" + id, { method: "DELETE" });
+      if (!res.ok && res.status !== 404) throw new Error("HTTP " + res.status);
+      loadTrips();
+    } catch (e) {
+      libStatus.textContent = "Couldn't delete that trip.";
+    }
+  }
+
+  document.getElementById("libraryToggleBtn").addEventListener("click", function () { setLibraryOpen(!libraryOpen); });
+  document.getElementById("libraryCloseBtn").addEventListener("click", function () { setLibraryOpen(false); });
+
+  // ---------- login / register ----------
+  var authEl = document.getElementById("auth");
+  var authForm = document.getElementById("authForm");
+  var authEmail = document.getElementById("authEmail");
+  var authPassword = document.getElementById("authPassword");
+  var authError = document.getElementById("authError");
+  var loginBtn = document.getElementById("loginBtn");
+  var registerBtn = document.getElementById("registerBtn");
+  var logoutBtn = document.getElementById("logoutBtn");
+
+  function showAuth(message) {
+    setToken(null);
+    setLibraryOpen(false);
+    convoListEl.innerHTML = "";
+    tripListEl.innerHTML = "";
+    authError.textContent = message || "";
+    authEl.hidden = false;
+    logoutBtn.hidden = true;
+    authEmail.focus();
+  }
+
+  function hideAuth() {
+    authEl.hidden = true;
+    authError.textContent = "";
+    authPassword.value = "";
+    logoutBtn.hidden = false;
+    inputEl.focus();
+  }
+
+  function setAuthBusy(busy) {
+    loginBtn.disabled = busy;
+    registerBtn.disabled = busy;
+  }
+
+  async function postJson(path, body) {
+    var res = await fetch(apiUrl(path), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error((await safeErrorDetail(res)) || ("Request failed (HTTP " + res.status + ")."));
+    return res.json();
+  }
+
+  async function doLogin(email, password) {
+    var data = await postJson("/auth/login", { email: email, password: password });
+    // a different account must not see the previous account's cached chat
+    state = { sessionId: null, messages: [] };
+    persist();
+    setToken(data.access_token);
+    updateSessionLabel();
+    renderHistory();
+    hideAuth();
+  }
+
+  authForm.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    setAuthBusy(true);
+    authError.textContent = "";
+    try {
+      await doLogin(authEmail.value.trim(), authPassword.value);
+    } catch (err) {
+      authError.textContent = err.message;
+    } finally {
+      setAuthBusy(false);
+    }
+  });
+
+  registerBtn.addEventListener("click", async function () {
+    if (!authForm.reportValidity()) return;
+    setAuthBusy(true);
+    authError.textContent = "";
+    try {
+      var email = authEmail.value.trim();
+      var password = authPassword.value;
+      await postJson("/auth/register", { email: email, password: password });
+      await doLogin(email, password);
+    } catch (err) {
+      authError.textContent = err.message;
+    } finally {
+      setAuthBusy(false);
+    }
+  });
+
+  logoutBtn.addEventListener("click", function () {
+    state = { sessionId: null, messages: [] };
+    persist();
+    updateSessionLabel();
+    renderHistory();
+    showAuth("");
+  });
+
   // ---------- init ----------
   updateSessionLabel();
   renderHistory();
+  if (getToken()) { logoutBtn.hidden = false; } else { showAuth(""); }
 })();
 </script>
 </body>

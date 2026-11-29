@@ -1,8 +1,11 @@
+import uuid
 from datetime import datetime
-from src.agents.base_agent import AgentLoop
-from src.tools.travel_tools import TravelTools
-from src.api.config import settings
 
+from src.agents.base_agent import AgentLoop
+from src.api.config import settings
+from src.tools.itinerary_tools import ItineraryTools
+from src.tools.schemas import TOOL_MODELS
+from src.tools.travel_tools import get_travel_tools
 
 # Tool definitions for the LLM
 TRAVEL_TOOLS = [
@@ -12,8 +15,9 @@ TRAVEL_TOOLS = [
             "name": "search_airports",
             "description": (
                 "Resolve a city or airport name into IATA airport codes. Use this before "
-                "search_flights whenever you're not 100% sure of the exact 3-letter code, or "
-                "when a city has multiple airports (e.g. London, New York, Tokyo)."
+                "search_flights when the user gives a city name instead of a known 3-letter IATA "
+                "code, especially for multi-airport cities (e.g. London, New York, Tokyo). If the "
+                "user already gives an exact 3-letter IATA code, use it directly and do not look it up."
             ),
             "parameters": {
                 "type": "object",
@@ -113,7 +117,7 @@ TRAVEL_TOOLS = [
                 "properties": {
                     "city": {"type": "string", "description": "City name"},
                     "target_date": {
-                        "type": "string",
+                        "type": ["string", "null"],
                         "description": "YYYY-MM-DD date to forecast. Omit to get the full 5-day outlook.",
                     },
                 },
@@ -124,8 +128,40 @@ TRAVEL_TOOLS = [
 ]
 
 
-def _build_system_prompt() -> str:
+SAVE_ITINERARY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "save_itinerary",
+        "description": (
+            "Save a trip to the user's account so they can find it later. Call this ONLY when "
+            "the user explicitly asks to save, keep or bookmark a trip. Never save on your own."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short name, e.g. 'Paris in May'"},
+                "destination": {"type": "string", "description": "City or airport name"},
+                "departure_date": {"type": "string", "description": "YYYY-MM-DD"},
+                "return_date": {"type": "string", "description": "YYYY-MM-DD. Omit for one-way."},
+                "summary": {
+                    "type": "string",
+                    "description": "The chosen flight and weather outlook, in a sentence or two.",
+                },
+            },
+            "required": ["title", "destination", "departure_date"],
+        },
+    },
+}
+
+
+def _build_system_prompt(can_save: bool = False) -> str:
     today = datetime.now()
+    save_capability = (
+        "- Save a trip to the user's account (save_itinerary), but ONLY when they explicitly ask "
+        "you to save or keep it. After saving, tell them what you saved.\n"
+        if can_save
+        else ""
+    )
     return f"""You are an expert travel assistant with access to real-time flight and weather data.
 
 Today's date is {today:%Y-%m-%d} ({today:%A}). Use this to resolve relative dates like "next Friday" \
@@ -135,10 +171,15 @@ Your capabilities:
 - Look up IATA airport codes for cities (search_airports)
 - Search real flights with current prices, stops, and layovers (search_flights)
 - Check current weather (get_weather) or a forecast for a future travel date (get_weather_forecast)
-
+{save_capability}
 Guidelines:
-- Never guess an IATA airport code from memory if there's any ambiguity (multi-airport cities like \
-London or New York, or unfamiliar cities). Call search_airports first.
+- When asked for the IATA code of a named airport (for example, Charles de Gaulle), call search_airports instead of answering from memory.
+- For a flight request with city names instead of IATA codes, call search_airports once for each named city before asking the user to choose airports or clarifying anything else. Do not repeat a lookup with alternate spellings unless the first lookup returns no matches. Never guess a code when the city is ambiguous or unfamiliar.
+- Example: for "Find flights from London to New York next Friday," call search_airports for London and New York before asking any follow-up question.
+- If the user supplies exact 3-letter IATA codes (for example, LAX and NRT), use those codes directly; do not call search_airports for them.
+- If a flight request lacks its origin, do not call search_flights. Ask the user for the missing origin; you may look up a destination airport they did provide.
+- For multi-part requests, use every relevant tool. After returning tool results, continue any remaining requested lookups before giving the final answer.
+- If a request can be answered without live flight, weather, or airport data, answer directly without calling a tool.
 - If the user hasn't given a specific date, ask for one before searching rather than silently \
 defaulting — a guessed date is rarely what they actually want. If they clearly just want a general \
 sense of options, you may proceed with a stated default (say what you assumed) instead of blocking.
@@ -156,10 +197,19 @@ paper over it or pretend the search succeeded.
 Be friendly, professional, and helpful!"""
 
 
+def create_travel_agent(
+    history: list[dict] | None = None,
+    user_id: uuid.UUID | None = None,
+    conversation_id: uuid.UUID | None = None,
+) -> AgentLoop:
+    """
+    Create a travel agent with real API tools, wired to the app's configured limits.
 
-def create_travel_agent() -> AgentLoop:
-    """Create a travel agent with real API tools, wired to the app's configured limits."""
-    tools_instance = TravelTools()
+    `history` is the conversation so far (messages loaded from the database), if any.
+    When `user_id` and `conversation_id` are given, the agent also gets the save_itinerary
+    tool, bound to that user.
+    """
+    tools_instance = get_travel_tools()
 
     tool_functions = {
         "search_flights": tools_instance.search_flights,
@@ -168,33 +218,19 @@ def create_travel_agent() -> AgentLoop:
         "search_airports": tools_instance.search_airports,
     }
 
+    tools = list(TRAVEL_TOOLS)
+    can_save = user_id is not None and conversation_id is not None
+    if can_save:
+        tools.append(SAVE_ITINERARY_TOOL)
+        tool_functions["save_itinerary"] = ItineraryTools(user_id, conversation_id).save_itinerary
+
     return AgentLoop(
-        system_prompt=_build_system_prompt(),
-        tools=TRAVEL_TOOLS,
+        system_prompt=_build_system_prompt(can_save),
+        tools=tools,
         tool_functions=tool_functions,
         max_iterations=settings.max_agent_iterations,
         temperature=settings.agent_temperature,
         max_tokens=settings.llm_max_tokens,
+        history=history,
+        tool_models=TOOL_MODELS,
     )
-
-
-# Test function
-async def test_real_agent():
-    """Test the agent with real APIs."""
-    agent = create_travel_agent()
-
-    print("=" * 60)
-    print("TRAVEL AGENT WITH REAL APIs")
-    print("=" * 60)
-
-    query = input("What would you like to do? ")
-    response = await agent.run(query)
-    print(f"\nRESPONSE:\n{response}\n")
-
-    agent.reset()
-
-
-if __name__ == "__main__":
-    import asyncio
-
-    asyncio.run(test_real_agent())

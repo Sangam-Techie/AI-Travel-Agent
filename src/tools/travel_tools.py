@@ -1,12 +1,64 @@
-import os
-import re
 import asyncio
-import httpx
-from typing import Dict, List, Optional
+import re
 from datetime import datetime, timedelta
-from dotenv import load_dotenv
+from functools import lru_cache
 
-load_dotenv()
+import httpx
+
+from src.api.config import settings
+from src.tools import airports
+from src.tools.budget import DailyBudget
+from src.tools.cache import TTLCache, cache_successful
+from src.tools.flight_provider import FlightProvider, FlightProviderError, SerpApiFlights
+
+# Shared by every TravelTools instance and every request. Weather barely changes in minutes,
+# and the free OpenWeatherMap tier is rate-limited, so identical questions reuse the answer.
+_weather_cache = TTLCache(ttl_seconds=600)  # current weather: 10 minutes
+_forecast_cache = TTLCache(ttl_seconds=1800)  # forecast: 30 minutes
+
+
+# Flights are cached for a short time, not for as long as weather: fares move. The free SerpApi
+# plan has 250 searches a month, and SerpApi itself serves results up to an hour old, so a
+# 15-minute repeat is not meaningfully staler. A repeat question costs nothing.
+_flight_cache = TTLCache(ttl_seconds=900)
+# Only real calls to the provider spend from this; answers from the cache are free.
+_flight_budget = DailyBudget(lambda: settings.flight_searches_per_day)
+
+
+def clear_weather_caches() -> None:
+    _weather_cache.clear()
+    _forecast_cache.clear()
+
+
+def reset_flight_state() -> None:
+    _flight_cache.clear()
+    _flight_budget.reset()
+
+
+def _default_departure_date() -> str:
+    return (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d")
+
+
+def _flight_cache_key(
+    origin,
+    destination,
+    departure_date=None,
+    return_date=None,
+    adults=1,
+    travel_class=None,
+    nonstop_only=False,
+    max_results=5,
+):
+    return (
+        origin.upper(),
+        destination.upper(),
+        departure_date or _default_departure_date(),
+        return_date,
+        adults,
+        (travel_class or "").upper(),
+        bool(nonstop_only),
+        max_results,
+    )
 
 
 def _parse_iso8601_duration_minutes(duration: str) -> int:
@@ -28,85 +80,20 @@ def _price_value(price_str: str) -> float:
 
 
 class TravelTools:
-    """Real travel API integrations: Amadeus (flights + airport lookup) and OpenWeatherMap (current + forecast)."""
+    """Travel data for the agent: flights (via a FlightProvider), offline airport lookup, and OpenWeatherMap weather."""
 
-    AMADEUS_BASE = "https://test.api.amadeus.com"
     OPENWEATHER_BASE = "https://api.openweathermap.org/data/2.5"
 
-    def __init__(self):
-        self.amadeus_key = os.getenv("AMADEUS_API_KEY")
-        self.amadeus_secret = os.getenv("AMADEUS_API_SECRET")
-        self.weather_key = os.getenv("OPENWEATHER_API_KEY")
-
-        self._amadeus_token: Optional[str] = None
-        self._amadeus_token_expiry: Optional[datetime] = None
-        self._token_lock = asyncio.Lock()
+    def __init__(self, flight_provider: FlightProvider | None = None):
+        self.weather_key = settings.openweather_api_key
+        # Injectable so a different vendor (or a test double) can be used without touching this class.
+        self.flights: FlightProvider = flight_provider or SerpApiFlights(settings.serpapi_api_key)
 
     # ---------------------------------------------------------------------
     # internal helpers
     # ---------------------------------------------------------------------
 
-    async def _get_amadeus_token(self, force_refresh: bool = False) -> str:
-        """Get (and cache/refresh) an OAuth token from Amadeus. Thread-safe."""
-        async with self._token_lock:
-            if (
-                not force_refresh
-                and self._amadeus_token
-                and self._amadeus_token_expiry
-                and datetime.now() < self._amadeus_token_expiry
-            ):
-                return self._amadeus_token
-
-            async with httpx.AsyncClient() as client:
-                response = await client.post(
-                    f"{self.AMADEUS_BASE}/v1/security/oauth2/token",
-                    data={
-                        "grant_type": "client_credentials",
-                        "client_id": self.amadeus_key,
-                        "client_secret": self.amadeus_secret,
-                    },
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
-                    timeout=15.0,
-                )
-                response.raise_for_status()
-                data = response.json()
-                self._amadeus_token = data["access_token"]
-                # refresh a minute early so we never hand out a token that expires mid-request
-                self._amadeus_token_expiry = datetime.now() + timedelta(
-                    seconds=data.get("expires_in", 1800) - 60
-                )
-
-            return self._amadeus_token
-
-    async def _amadeus_get(self, path: str, params: Dict, retries: int = 2) -> httpx.Response:
-        """GET against Amadeus with auto token-refresh-on-401 and backoff on 429/5xx."""
-        response = None
-        for attempt in range(retries + 1):
-            token = await self._get_amadeus_token(force_refresh=(attempt > 0 and response is not None and response.status_code == 401))
-            async with httpx.AsyncClient() as client:
-                response = await client.get(
-                    f"{self.AMADEUS_BASE}{path}",
-                    params=params,
-                    headers={"Authorization": f"Bearer {token}"},
-                    timeout=15.0,
-                )
-
-            if response.status_code == 200:
-                return response
-
-            if response.status_code == 401:
-                # token was likely stale/revoked - loop again and force a fresh one
-                continue
-
-            if response.status_code == 429 or response.status_code >= 500:
-                await asyncio.sleep(1.5 * (attempt + 1))
-                continue
-
-            return response  # a "real" 4xx (bad request, invalid airport code, etc.) - don't retry
-
-        return response
-
-    async def _weather_get(self, path: str, params: Dict, retries: int = 2) -> httpx.Response:
+    async def _weather_get(self, path: str, params: dict, retries: int = 2) -> httpx.Response:
         """GET against OpenWeatherMap with backoff on 429/5xx."""
         response = None
         for attempt in range(retries + 1):
@@ -126,7 +113,7 @@ class TravelTools:
     # public tools
     # ---------------------------------------------------------------------
 
-    async def search_airports(self, keyword: str) -> Dict:
+    async def search_airports(self, keyword: str) -> dict:
         """
         Resolve a city or airport name into IATA codes.
 
@@ -134,62 +121,31 @@ class TravelTools:
             keyword: City or airport name, e.g. 'London', 'New York', 'Charles de Gaulle'
 
         Returns:
-            Dict with a list of matching airports/cities and their IATA codes.
+            Dict with a list of matching airports and their IATA codes. This is an offline lookup,
+            so it never fails because of a network problem or an API quota.
         """
-        try:
-            response = await self._amadeus_get(
-                "/v1/reference-data/locations",
-                params={"subType": "AIRPORT,CITY", "keyword": keyword, "page[limit]": 8},
-            )
+        matches = airports.search_airports(keyword)
+        return {
+            "success": True,
+            "query": keyword,
+            "matches": matches,
+            "count": len(matches),
+        }
 
-            if response.status_code != 200:
-                return {
-                    "success": False,
-                    "error": f"HTTP {response.status_code}",
-                    "message": f"Could not look up airports for '{keyword}': {response.text[:200]}",
-                }
-
-            data = response.json()
-            results = []
-            for loc in data.get("data", []):
-                address = loc.get("address", {})
-                results.append(
-                    {
-                        "name": loc.get("name"),
-                        "iata_code": loc.get("iataCode"),
-                        "type": loc.get("subType"),
-                        "city": address.get("cityName"),
-                        "country": address.get("countryName"),
-                    }
-                )
-
-            return {
-                "success": True,
-                "query": keyword,
-                "matches": results,
-                "count": len(results),
-            }
-
-        except Exception as e:
-            return {
-                "success": False,
-                "error": str(e),
-                "message": f"An error occurred looking up '{keyword}'.",
-            }
-
+    @cache_successful(_flight_cache, _flight_cache_key)
     async def search_flights(
         self,
         origin: str,
         destination: str,
-        departure_date: Optional[str] = None,
-        return_date: Optional[str] = None,
+        departure_date: str | None = None,
+        return_date: str | None = None,
         adults: int = 1,
-        travel_class: Optional[str] = None,
+        travel_class: str | None = None,
         nonstop_only: bool = False,
         max_results: int = 5,
-    ) -> Dict:
+    ) -> dict:
         """
-        Search for flights using the Amadeus flight-offers API.
+        Search for flights (Google Flights data through the configured FlightProvider).
 
         Args:
             origin: Origin IATA airport code (e.g. 'JFK')
@@ -204,9 +160,10 @@ class TravelTools:
         Returns:
             Dict with flight offers including price, times, stops, and layovers.
             The cheapest and fastest options (if any results) are marked with a "tags" field.
+            For a round trip, each price is the round-trip total and only the outbound flight
+            is described.
         """
-        if not departure_date:
-            departure_date = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d")
+        departure_date = departure_date or _default_departure_date()
 
         try:
             dep_dt = datetime.strptime(departure_date, "%Y-%m-%d")
@@ -224,104 +181,46 @@ class TravelTools:
                 "message": f"{departure_date} is in the past. Please choose a future date.",
             }
 
-        params = {
-            "originLocationCode": origin.upper(),
-            "destinationLocationCode": destination.upper(),
-            "departureDate": departure_date,
-            "adults": adults,
-            "max": max_results,
-        }
         if return_date:
-            params["returnDate"] = return_date
-        if travel_class:
-            params["travelClass"] = travel_class.upper()
-        if nonstop_only:
-            params["nonStop"] = "true"
-
-        try:
-            response = await self._amadeus_get("/v2/shopping/flight-offers", params=params)
-
-            if response.status_code != 200:
+            try:
+                ret_dt = datetime.strptime(return_date, "%Y-%m-%d")
+            except ValueError:
                 return {
                     "success": False,
-                    "error": f"HTTP {response.status_code}",
-                    "message": f"Flight search failed: {response.text[:300]}",
+                    "error": "invalid_date",
+                    "message": f"'{return_date}' isn't a valid YYYY-MM-DD date.",
+                }
+            if ret_dt < dep_dt:
+                return {
+                    "success": False,
+                    "error": "invalid_return_date",
+                    "message": f"The return date {return_date} is before the departure date {departure_date}.",
                 }
 
-            data = response.json()
-            flights: List[Dict] = []
-
-            for offer in data.get("data", [])[:max_results]:
-                itinerary_out = offer["itineraries"][0]
-                segments_out = itinerary_out["segments"]
-                first_seg, last_seg = segments_out[0], segments_out[-1]
-
-                flight = {
-                    "price": f"${offer['price']['total']} {offer['price']['currency']}",
-                    "airline": first_seg["carrierCode"],
-                    "flight_number": f"{first_seg['carrierCode']}{first_seg['number']}",
-                    "departure": {
-                        "time": first_seg["departure"]["at"],
-                        "airport": first_seg["departure"]["iataCode"],
-                    },
-                    "arrival": {
-                        "time": last_seg["arrival"]["at"],
-                        "airport": last_seg["arrival"]["iataCode"],
-                    },
-                    "duration": itinerary_out["duration"],
-                    "stops": len(segments_out) - 1,
-                    "layover_airports": [s["arrival"]["iataCode"] for s in segments_out[:-1]],
-                }
-
-                if len(offer["itineraries"]) > 1:
-                    itinerary_ret = offer["itineraries"][1]
-                    segments_ret = itinerary_ret["segments"]
-                    r_first, r_last = segments_ret[0], segments_ret[-1]
-                    flight["return"] = {
-                        "departure": {
-                            "time": r_first["departure"]["at"],
-                            "airport": r_first["departure"]["iataCode"],
-                        },
-                        "arrival": {
-                            "time": r_last["arrival"]["at"],
-                            "airport": r_last["arrival"]["iataCode"],
-                        },
-                        "duration": itinerary_ret["duration"],
-                        "stops": len(segments_ret) - 1,
-                    }
-
-                flights.append(flight)
-
-            # Sort cheapest-first and tag the cheapest / fastest so the agent can call them out
-            flights.sort(key=lambda f: _price_value(f["price"]))
-            if flights:
-                cheapest_idx = 0
-                fastest_idx = min(
-                    range(len(flights)),
-                    key=lambda i: _parse_iso8601_duration_minutes(flights[i]["duration"]),
-                )
-                tag_map: Dict[int, List[str]] = {}
-                tag_map.setdefault(cheapest_idx, []).append("cheapest")
-                tag_map.setdefault(fastest_idx, []).append("fastest")
-                for idx, tags in tag_map.items():
-                    flights[idx]["tags"] = tags
-
+        # The daily cap is checked only now, after every free check above, and only on a cache miss
+        # (a cache hit never reaches this method), so it counts real provider calls and nothing else.
+        if not _flight_budget.try_spend():
             return {
-                "success": True,
-                "origin": origin.upper(),
-                "destination": destination.upper(),
-                "departure_date": departure_date,
-                "return_date": return_date,
-                "flights": flights,
-                "count": len(flights),
-                "note": (
-                    None
-                    if flights
-                    else "No inventory found for this route/date in the Amadeus test environment — "
-                    "try a major route (e.g. JFK-CDG) or a different date."
+                "success": False,
+                "error": "daily_limit",
+                "message": (
+                    "Flight search has reached its daily limit for this demo. Airport lookups and "
+                    "weather still work; flight search will be available again tomorrow (UTC)."
                 ),
             }
 
+        try:
+            offers = await self.flights.search(
+                origin=origin,
+                destination=destination,
+                departure_date=departure_date,
+                return_date=return_date,
+                adults=adults,
+                travel_class=travel_class,
+                nonstop_only=nonstop_only,
+            )
+        except FlightProviderError as e:
+            return {"success": False, "error": e.code, "message": e.message}
         except Exception as e:
             return {
                 "success": False,
@@ -329,7 +228,48 @@ class TravelTools:
                 "message": "An error occurred while searching flights.",
             }
 
-    async def get_weather(self, city: str) -> Dict:
+        flights = offers[:max_results]
+
+        # Sort cheapest-first and tag the cheapest / fastest so the agent can call them out
+        flights.sort(key=lambda f: _price_value(f["price"]))
+        if flights:
+            cheapest_idx = 0
+            fastest_idx = min(
+                range(len(flights)),
+                key=lambda i: _parse_iso8601_duration_minutes(flights[i]["duration"]),
+            )
+            tag_map: dict[int, list[str]] = {}
+            tag_map.setdefault(cheapest_idx, []).append("cheapest")
+            tag_map.setdefault(fastest_idx, []).append("fastest")
+            for idx, tags in tag_map.items():
+                flights[idx]["tags"] = tags
+
+        notes = []
+        if not flights:
+            notes.append(
+                "No flights were found for this route and date. Try a nearby date, a major hub "
+                "airport, or allow connections."
+            )
+        elif return_date:
+            notes.append(
+                "Prices are round-trip totals. Only the outbound flight is described; "
+                "check the airline or Google Flights for the return flight's times."
+            )
+        notes_text = " ".join(notes) or None
+
+        return {
+            "success": True,
+            "origin": origin.upper(),
+            "destination": destination.upper(),
+            "departure_date": departure_date,
+            "return_date": return_date,
+            "flights": flights,
+            "count": len(flights),
+            "note": notes_text,
+        }
+
+    @cache_successful(_weather_cache, lambda city: city.strip().lower())
+    async def get_weather(self, city: str) -> dict:
         """
         Get CURRENT weather conditions for a city.
 
@@ -371,7 +311,10 @@ class TravelTools:
                 "message": "An error occurred while fetching weather.",
             }
 
-    async def get_weather_forecast(self, city: str, target_date: Optional[str] = None) -> Dict:
+    @cache_successful(
+        _forecast_cache, lambda city, target_date=None: (city.strip().lower(), target_date)
+    )
+    async def get_weather_forecast(self, city: str, target_date: str | None = None) -> dict:
         """
         Get a weather forecast for a city, up to 5 days out.
 
@@ -431,7 +374,7 @@ class TravelTools:
                 }
 
             # no target date -> daily summary across the whole forecast window
-            daily: Dict[str, List[Dict]] = {}
+            daily: dict[str, list[dict]] = {}
             for e in entries:
                 day = datetime.fromtimestamp(e["dt"]).strftime("%Y-%m-%d")
                 daily.setdefault(day, []).append(e)
@@ -460,54 +403,12 @@ class TravelTools:
             }
 
 
-# ---------------------------------------------------------------------------
-# Manual test harness
-# ---------------------------------------------------------------------------
-async def test_travel_tools():
-    """Test the real APIs end to end."""
-    tools = TravelTools()
+@lru_cache(maxsize=1)
+def get_travel_tools() -> TravelTools:
+    """
+    One TravelTools for the whole process.
 
-    print("=" * 60)
-    print("TESTING REAL TRAVEL APIs")
-    print("=" * 60)
-
-    print("\nTest 1: Resolving 'London' to airport codes...")
-    airports = await tools.search_airports("London")
-    if airports["success"]:
-        for match in airports["matches"]:
-            print(f"   {match['iata_code']} - {match['name']} ({match['type']})")
-    else:
-        print(f"   Error: {airports['message']}")
-
-    print("\nTest 2: Searching flights JFK to CDG...")
-    flights = await tools.search_flights("JFK", "CDG")
-    if flights["success"]:
-        print(f"Found {flights['count']} flights")
-        for i, flight in enumerate(flights["flights"], 1):
-            tags = f" [{', '.join(flight['tags'])}]" if "tags" in flight else ""
-            print(f"\n Flight {i}{tags}:")
-            print(f"   {flight['airline']} {flight['flight_number']} - {flight['stops']} stop(s)")
-            print(f"   Price: {flight['price']}")
-            print(f"   Departure: {flight['departure']['time']} -> Arrival: {flight['arrival']['time']}")
-    else:
-        print(f" Error: {flights.get('message')}")
-
-    print("\n" + "-" * 60)
-    print("\nTest 3: Current weather in Paris...")
-    weather = await tools.get_weather("Paris")
-    if weather["success"]:
-        print(f"   {weather['temperature']}°C, {weather['description']}")
-    else:
-        print(f" Error: {weather['message']}")
-
-    print("\nTest 4: 5-day forecast for Paris...")
-    forecast = await tools.get_weather_forecast("Paris")
-    if forecast["success"]:
-        for day in forecast["forecast"]:
-            print(f"   {day['date']}: {day['low']}-{day['high']}°C, {day['description']}")
-    else:
-        print(f" Error: {forecast['message']}")
-
-
-if __name__ == "__main__":
-    asyncio.run(test_travel_tools())
+    The server builds a new agent on every request, so the agent must not build its own
+    TravelTools each time. One shared instance also keeps the provider object alive.
+    """
+    return TravelTools()

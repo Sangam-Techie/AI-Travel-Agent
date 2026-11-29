@@ -1,24 +1,63 @@
-import os
 import asyncio
-import httpx
-from dotenv import load_dotenv
-from typing import Any, List, Dict, Optional
+import logging
+import re
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from typing import Any
 
-load_dotenv()
+import httpx
+
+from src.api.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def _retry_delay_seconds(response: httpx.Response, attempt: int) -> float:
+    """Use request retry/reset headers with a bounded delay, otherwise exponential backoff."""
+    delays = []
+
+    retry_after = response.headers.get("Retry-After")
+    if retry_after:
+        try:
+            delays.append(max(0.0, float(retry_after)))
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=UTC)
+                delays.append(max(0.0, (retry_at - datetime.now(UTC)).total_seconds()))
+            except (TypeError, ValueError, OverflowError):
+                pass
+
+    # Groq uses values such as "2s" or "1m2.5s" for rate-limit reset headers.
+    value = response.headers.get("x-ratelimit-reset-requests", "").strip().lower()
+    if value:
+        try:
+            delays.append(max(0.0, float(value)))
+        except ValueError:
+            units = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+            parts = re.findall(r"(\d+(?:\.\d+)?)(ms|s|m|h)", value)
+            if parts:
+                delays.append(sum(float(amount) * units[unit] for amount, unit in parts))
+
+    if delays:
+        return min(max(delays), 60.0)
+    return float(min(2**attempt, 30))
+
 
 class LLMClient:
     """Simple client for Groq API"""
 
     def __init__(self):
-        self.api_key = os.getenv("GROQ_API_KEY")
+        self.api_key = settings.groq_api_key
         if not self.api_key:
-            raise ValueError("GROQ_API_KEY not found in environment variables")
+            raise ValueError("GROQ_API_KEY is empty")
 
         self.base_url = "https://api.groq.com/openai/v1"
-        self.model = "llama-3.3-70b-versatile"
+        self.model = settings.groq_model
 
-    async def _post_with_retry(self, payload: Dict, retries: int = 2) -> Dict:
-        """POST to the chat completions endpoint with backoff on 429/5xx."""
+    async def _post_with_retry(self, payload: dict, retries: int = 2) -> dict:
+        """POST to chat completions, honoring upstream backoff on 429/5xx responses."""
         last_response = None
         for attempt in range(retries + 1):
             async with httpx.AsyncClient() as client:
@@ -29,7 +68,7 @@ class LLMClient:
                         "Content-Type": "application/json",
                     },
                     json=payload,
-                    timeout=30.0
+                    timeout=30.0,
                 )
 
             if response.status_code == 200:
@@ -37,10 +76,14 @@ class LLMClient:
 
             last_response = response
             if (response.status_code == 429 or response.status_code >= 500) and attempt < retries:
-                await asyncio.sleep(1.5 * (attempt + 1))
+                delay = _retry_delay_seconds(response, attempt)
+                logger.warning(
+                    "LLM API returned %s; retrying in %.2f seconds", response.status_code, delay
+                )
+                await asyncio.sleep(delay)
                 continue
 
-            print(f"API Error {response.status_code}: {response.text}")
+            logger.error("LLM API error %s: %s", response.status_code, response.text[:300])
             response.raise_for_status()
 
         # Should be unreachable, but keeps control flow explicit
@@ -48,7 +91,7 @@ class LLMClient:
 
     async def chat(
         self,
-        messages: List[Dict[str, str]],
+        messages: list[dict[str, str]],
         temperature: float = 0.7,
         max_tokens: int = 1500,
     ) -> str:
@@ -62,21 +105,23 @@ class LLMClient:
         Returns:
             The assistant's response text
         """
-        data = await self._post_with_retry({
-            "model": self.model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        })
+        data = await self._post_with_retry(
+            {
+                "model": self.model,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            }
+        )
         return data["choices"][0]["message"]["content"]
 
     async def chat_with_tools(
         self,
-        messages: List[Dict[str, str]],
-        tools: Optional[List[Dict]] = None,
+        messages: list[dict[str, str]],
+        tools: list[dict] | None = None,
         temperature: float = 0.7,
         max_tokens: int = 1500,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Send messages with tool definitions to LLM.
 
@@ -101,77 +146,3 @@ class LLMClient:
             request_body["tool_choice"] = "auto"
 
         return await self._post_with_retry(request_body)
-
-
-async def test_tool_calling():
-    """Test that the LLM can decide to call tools."""
-    client = LLMClient()
-
-    tools = [{
-        "type": "function",
-        "function":{
-            "name": "get_weather",
-            "description": "Get weather for a city",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "city": {
-                        "type": "string",
-                        "description": "City name"
-                    }
-                },
-                "required": ["city"]
-            }
-        }
-    }
-
-    ]
-
-    messages = [
-        {
-            "role": "system",
-            "content": "You are a helpful assistant with access to tools."
-        },
-        {
-            "role": "user",
-            "content": "What's the weather in Paris?"
-        }
-    ]
-    print("Testing tool calling...\n")
-    print("User: What's the weather in Paris?\n")
-
-    response = await client.chat_with_tools(messages, tools)
-
-    message = response["choices"][0]["message"]
-
-    if message.get("tool_calls"):
-        tool_call = message["tool_calls"][0]
-        print(f"LLM decided to call tool: {tool_call['function']['name']}")
-        print(f"Arguments: {tool_call['function']['arguments']}")
-    else:
-        print(f"LLM responded without tools: {message['content']}")
-
-async def test_llm():
-    """Test that we can talk to the LLM."""
-    client = LLMClient()
-
-    print("Testing LLM connection...\n")
-
-    messages = [
-        {
-            "role": "system",
-            "content": "You are a helpful assistant that responds concisely."      
-        },
-        {
-            "role": "user",
-            "content": "Say hello and tell me you're working!"
-        }
-    ]
-    response = await client.chat(messages)
-    print(f"LLM Response: {response}\n")
-    print("LLM connection working!")
-
-if __name__ == "__main__":
-    import asyncio
-    # asyncio.run(test_llm())
-    asyncio.run(test_tool_calling())

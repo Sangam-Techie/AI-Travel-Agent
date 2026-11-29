@@ -5,15 +5,20 @@ services:
     # Installs uv, loads it into the path, and syncs dependencies exactly from uv.lock
     buildCommand: curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env && uv sync --frozen
     # Prefixed with 'uv run' to execute within the uv environment
-    startCommand: uv run uvicorn src.api.server:app --host 0.0.0.0 --port $PORT
+    # Apply database migrations, then start the server
+    startCommand: uv run alembic upgrade head && uv run uvicorn src.api.server:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
     envVars:
       - key: GROQ_API_KEY
         sync: false
-      - key: AMADEUS_API_KEY
-        sync: false
-      - key: AMADEUS_API_SECRET
+      - key: SERPAPI_API_KEY
         sync: false
       - key: OPENWEATHER_API_KEY
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      # postgres connection string from your database provider (e.g. Neon or Render Postgres)
+      - key: DATABASE_URL
+        sync: false
+      # Render generates a random value once and keeps it
+      - key: JWT_SECRET
+        generateValue: true
