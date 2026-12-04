@@ -37,7 +37,8 @@ flowchart LR
     TOOLS --> SAVE[save_itinerary]
     API <--> DB[(PostgreSQL)]
     SAVE --> DB
-    MCP[MCP server<br/>flights + weather only] --> AMA
+    MCP[MCP server<br/>flights + weather only] --> FLT
+    MCP --> APT
     MCP --> OWM
 ```
 
