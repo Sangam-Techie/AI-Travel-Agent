@@ -24,25 +24,91 @@ your account. Built with FastAPI, async SQLAlchemy, Alembic, JWT auth, Docker an
 
 ## Architecture
 
+How the pieces connect. The browser and the MCP client are two separate ways in; only the FastAPI
+process talks to the database and the LLM.
+
 ```mermaid
 flowchart LR
-    UI[Browser UI<br/>static/index.html] -->|JWT| API[FastAPI]
-    API --> AUTH[Auth + rate limits]
-    API --> AGENT[Agent loop]
-    AGENT -->|chat completions| LLM[Groq LLM]
-    AGENT --> TOOLS{Tools}
-    TOOLS --> FLT[SerpApi Google Flights<br/>flights, cached, daily cap]
-    TOOLS --> APT[airportsdata<br/>offline airport lookup]
-    TOOLS --> OWM[OpenWeatherMap<br/>weather, cached]
-    TOOLS --> SAVE[save_itinerary]
-    API <--> DB[(PostgreSQL)]
-    SAVE --> DB
-    MCP[MCP server<br/>flights + weather only] --> FLT
-    MCP --> APT
-    MCP --> OWM
+    subgraph clients["Clients"]
+        UI["Browser UI<br/>static/index.html"]
+        MCPC["MCP client<br/>Claude Desktop, IDE"]
+    end
+
+    subgraph api["FastAPI process"]
+        GATE["JWT check and<br/>rate limits"]
+        ROUTES["Routes<br/>/auth, /chat, /conversations,<br/>/history, /traces, /itineraries"]
+        AGENT["Agent loop<br/>fresh agent per request"]
+        TOOLS["TravelTools<br/>validated calls, caches, daily cap"]
+        SAVE["save_itinerary<br/>bound to the signed-in user"]
+    end
+
+    subgraph mcp["MCP server process"]
+        MCPS["src/mcp_server.py<br/>airports, flights, weather"]
+        MCPT["TravelTools<br/>its own caches and daily cap"]
+    end
+
+    DB[("PostgreSQL<br/>users, conversations, messages,<br/>traces, itineraries")]
+
+    subgraph ext["External services and data"]
+        LLM["Groq LLM"]
+        SERP["SerpApi<br/>Google Flights"]
+        OWM["OpenWeatherMap"]
+        AIR["airportsdata<br/>offline file"]
+    end
+
+    UI -->|"HTTPS + JWT"| GATE --> ROUTES
+    ROUTES --> AGENT
+    ROUTES <-->|"conversations, history,<br/>traces, users"| DB
+    AGENT -->|"chat completions"| LLM
+    AGENT --> TOOLS
+    AGENT --> SAVE
+    SAVE -->|"insert trip"| DB
+    TOOLS --> SERP
+    TOOLS --> OWM
+    TOOLS --> AIR
+
+    MCPC -->|"stdio"| MCPS --> MCPT
+    MCPT --> SERP
+    MCPT --> OWM
+    MCPT --> AIR
 ```
 
-One `POST /chat` request:
+Reading the diagram:
+
+- Only the route code reads and writes conversations, history and traces. The tools never touch them. The one exception is `save_itinerary`, which inserts a trip row for the signed-in user.
+- Only the agent loop talks to the LLM.
+- The MCP server is a separate process. It has no JWT, no database and no `save_itinerary`. It reuses the same `TravelTools` code, but each process keeps its own caches and its own daily flight-search count.
+- `/`, `/health`, `/auth/register` and `/auth/login` are the only routes that work without a JWT.
+
+One `POST /chat` request, in order:
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as FastAPI /chat
+    participant D as PostgreSQL
+    participant G as Agent loop
+    participant L as Groq LLM
+    participant T as Tools
+
+    B->>A: POST /chat (JWT, message)
+    A->>A: check the JWT, then the per-user rate limit
+    A->>D: find or create the user's conversation, load history
+    A->>D: commit (releases the connection before the slow LLM call)
+    A->>G: build a fresh agent from that history
+    loop until it answers or hits the iteration cap
+        G->>L: messages and tool definitions
+        L-->>G: an answer, or tool calls
+        G->>T: validated tool call
+        T-->>G: result, or an error the model can correct
+    end
+    opt the user asked to save the trip
+        T->>D: save_itinerary inserts the trip
+    end
+    G-->>A: final answer, new messages, traces
+    A->>D: save this turn's messages and traces
+    A-->>B: response and session_id
+```
 
 1. Authenticate the JWT, rate-limit the user, load (or create) the conversation **owned by that user**.
 2. Load the stored history, then release the database connection (it must not stay open during a multi-second LLM call).
@@ -165,8 +231,9 @@ Claude Desktop configuration:
 }}}
 ```
 
-It reads the same `.env` as the API. The in-app agent and the MCP server share the same argument
-validation and weather cache.
+It reads the same `.env` as the API. The in-app agent and the MCP server use the same tool code and
+argument validation, but they run as separate processes, so each has its own weather and flight
+caches and its own daily flight-search count.
 
 ## Design decisions and trade-offs
 
@@ -189,6 +256,7 @@ validation and weather cache.
 - **Conversation history is replayed in full** with every request. Long chats would need truncation or summarisation.
 - **Two simultaneous requests to the same conversation can interleave their messages**: both load the same history, then both append. Fixing it needs a row lock (`SELECT ... FOR UPDATE`) or a version check; the UI sends one message at a time, so it does not show up in normal use.
 - **Flight data comes from a third-party service** that reads Google Flights; it is not an airline-authorised booking API. Prices are indicative and not guaranteed, identical searches are cached for 15 minutes, and the app stops calling the provider after `FLIGHT_SEARCHES_PER_DAY` searches a day (cached answers still work).
+- **The flight cache and the daily search count live in process memory.** They reset when the server restarts, and the API and the MCP server count separately, so together they can use more than `FLIGHT_SEARCHES_PER_DAY`.
 - **Round-trip prices cover the whole trip**, but only the outbound flight is described in the results.
 - **A failed agent run leaves an empty conversation row.**
 - **The MCP server needs the full `.env`**, even though it only uses the flight and weather keys.
